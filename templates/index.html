@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>早中晚美食推薦系統</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+</head>
+<body>
+  <h1>🍽️ 早中晚美食推薦系統</h1>
+
+  <div class="top-bar">
+    <button class="scrape-btn" onclick="triggerScrape()">🕷️ 重新爬取美食資料</button>
+    <span id="scrape-status" class="status-text">已載入本地/預設美食資料庫</span>
+  </div>
+
+  <div class="mode-switch">
+    <button id="btn-wheel" class="mode-btn active" onclick="switchMode('wheel')">🎡 幸運轉盤</button>
+    <button id="btn-filter" class="mode-btn" onclick="switchMode('filter')">📋 自選條件</button>
+  </div>
+
+  <!-- 模式 A：幸運轉盤 -->
+  <section id="panel-wheel" class="panel active">
+    <div class="section-block">
+      <span class="section-title">⏰ 選擇用餐時段：</span>
+      <div class="pill-group">
+        <label class="pill-option"><input type="radio" name="wheel-time" value="不限" checked /><span>✨ 不限時段</span></label>
+        <label class="pill-option"><input type="radio" name="wheel-time" value="早餐" /><span>🌅 早餐</span></label>
+        <label class="pill-option"><input type="radio" name="wheel-time" value="午餐" /><span>☀️ 午餐</span></label>
+        <label class="pill-option"><input type="radio" name="wheel-time" value="晚餐" /><span>🌙 晚餐</span></label>
+      </div>
+    </div>
+
+    <button class="action-btn" onclick="spinWheel()">🎲 開始轉動抽美食</button>
+
+    <div id="wheel-slots" class="wheel-grid">
+      {% for c in categories %}
+        <div class="wheel-slot" data-cat="{{ c.name }}">
+          <span class="slot-icon">{{ c.icon }}</span>
+          <span>{{ c.short }}</span>
+        </div>
+      {% endfor %}
+    </div>
+
+    <div id="wheel-result"></div>
+  </section>
+
+  <!-- 模式 B：自選條件 -->
+  <section id="panel-filter" class="panel">
+    <div class="section-block">
+      <span class="section-title">⏰ 選擇時段：</span>
+      <div class="pill-group">
+        <label class="pill-option"><input type="radio" name="filter-time" value="不限" checked /><span>✨ 不限</span></label>
+        <label class="pill-option"><input type="radio" name="filter-time" value="早餐" /><span>🌅 早餐</span></label>
+        <label class="pill-option"><input type="radio" name="filter-time" value="午餐" /><span>☀️ 午餐</span></label>
+        <label class="pill-option"><input type="radio" name="filter-time" value="晚餐" /><span>🌙 晚餐</span></label>
+      </div>
+    </div>
+
+    <div class="section-block">
+      <span class="section-title">💰 預算上限：</span>
+      <div class="pill-group">
+        <label class="pill-option"><input type="radio" name="filter-budget" value="不限" checked /><span>♾️ 不限</span></label>
+        <label class="pill-option"><input type="radio" name="filter-budget" value="100" /><span>🪙 100 元以下</span></label>
+        <label class="pill-option"><input type="radio" name="filter-budget" value="150" /><span>💵 150 元以下</span></label>
+        <label class="pill-option"><input type="radio" name="filter-budget" value="250" /><span>💳 250 元以下</span></label>
+      </div>
+    </div>
+
+    <div class="section-block">
+      <span class="section-title">🍴 餐點類型（點選卡片）：</span>
+      <div class="cat-card-grid">
+        <label class="cat-card">
+          <input type="radio" name="category" value="不限" checked />
+          <div class="cat-card-box">
+            <span class="cat-icon">🍽️</span>
+            <span class="cat-label">全部類型</span>
+          </div>
+        </label>
+        {% for c in categories %}
+          <label class="cat-card">
+            <input type="radio" name="category" value="{{ c.name }}" />
+            <div class="cat-card-box">
+              <span class="cat-icon">{{ c.icon }}</span>
+              <span class="cat-label">{{ c.name }}</span>
+            </div>
+          </label>
+        {% endfor %}
+      </div>
+    </div>
+
+    <div class="action-row">
+      <button class="action-btn" onclick="searchStores()">🔍 搜尋推薦店家</button>
+      <button class="action-btn export-btn" onclick="exportExcel()">📊 匯出 Excel</button>
+      <span id="export-status" class="export-hint"></span>
+    </div>
+
+    <div id="filter-result"></div>
+  </section>
+
+  <script>
+    function switchMode(mode) {
+      document.getElementById("btn-wheel").classList.toggle("active", mode === "wheel");
+      document.getElementById("btn-filter").classList.toggle("active", mode === "filter");
+      document.getElementById("panel-wheel").classList.toggle("active", mode === "wheel");
+      document.getElementById("panel-filter").classList.toggle("active", mode === "filter");
+    }
+
+    function formatAiText(text) {
+      return (text || "")
+        .replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>")
+        .replace(/\n/g, "<br/>");
+    }
+
+    function renderStoreCard(store, extraLabel = "") {
+      return `
+        <div class="card">
+          ${extraLabel ? `<div><strong>🎯 ${extraLabel}</strong></div>` : ""}
+          <div><strong>🏪 店家名稱：</strong>${store.store_name}（${store.meal_time}｜${store.category}｜${store.source || "系統資料"}）</div>
+          <div><strong>😋 推薦食物：</strong>${store.recommended_food}</div>
+          <div><strong>💰 價格區間：</strong>${store.price_range}</div>
+          <div><strong>🕒 營業時間：</strong>${store.business_hours || "11:00 - 20:00"}</div>
+          <div><strong>📍 地址：</strong>${store.address} — <a href="${store.map_url}" target="_blank" rel="noopener">開啟 Google Maps 導航 ➔</a></div>
+        </div>
+      `;
+    }
+
+    async function triggerScrape() {
+      const statusEl = document.getElementById("scrape-status");
+      statusEl.textContent = "爬蟲更新中，請稍候...";
+      try {
+        const res = await fetch("/api/scrape", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ region: "虎尾" })
+        });
+        const data = await res.json();
+        statusEl.textContent = data.message || "更新完成";
+      } catch (err) {
+        statusEl.textContent = "爬蟲更新失敗，目前使用既有資料";
+      }
+    }
+
+    async function spinWheel() {
+      const mealTime = document.querySelector('input[name="wheel-time"]:checked').value;
+      const res = await fetch("/api/spin", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ meal_time: mealTime })
+      });
+      const data = await res.json();
+
+      const slots = Array.from(document.querySelectorAll(".wheel-slot"));
+      slots.forEach(s => s.classList.remove("highlight"));
+
+      let idx = 0;
+      const timer = setInterval(() => {
+        slots.forEach(s => s.classList.remove("highlight"));
+        slots[idx % slots.length].classList.add("highlight");
+        idx++;
+      }, 90);
+
+      setTimeout(() => {
+        clearInterval(timer);
+        slots.forEach(s => {
+          s.classList.remove("highlight");
+          if (s.dataset.cat === data.category) {
+            s.classList.add("highlight");
+          }
+        });
+        const aiHtml = data.ai_recommendation
+          ? `<div class="ai-box"><strong>🤖 AI 推薦理由：</strong><br/>${formatAiText(data.ai_recommendation)}</div>`
+          : "";
+        document.getElementById("wheel-result").innerHTML =
+          renderStoreCard(data.store, `抽中類型：${data.category}`) + aiHtml;
+      }, 900);
+    }
+
+    function getFilterPayload() {
+      return {
+        meal_time: document.querySelector('input[name="filter-time"]:checked').value,
+        budget_max: document.querySelector('input[name="filter-budget"]:checked').value,
+        category: document.querySelector('input[name="category"]:checked').value,
+      };
+    }
+
+    async function searchStores() {
+      const payload = getFilterPayload();
+      const res = await fetch("/api/search", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      const box = document.getElementById("filter-result");
+
+      const modeMessages = {
+        exact: "",
+        relaxed_budget: "💡 目前所選預算內暫無該類型店家，已自動放寬預算為你列出同類店家：",
+        relaxed_category: "💡 目前所選時段與預算下暫無該類型店家，已改為推薦同條件其他類型：",
+        relaxed_time_and_cat: "💡 條件較嚴格，已為你列出該時段可選店家：",
+        fallback_all: "💡 目前條件無完全符合，已為你列出系統內全部店家供參考："
+      };
+
+      const noticeText = modeMessages[data.match_mode] || "";
+      const noticeHtml = noticeText
+        ? `<div class="card"><strong>${noticeText}</strong></div>`
+        : "";
+
+      const aiHtml = data.ai_recommendation
+        ? `<div class="ai-box"><strong>🤖 AI 智慧推薦：</strong><br/>${formatAiText(data.ai_recommendation)}</div>`
+        : "";
+
+      const cardsHtml = (data.results || []).map(item => renderStoreCard(item)).join("");
+      box.innerHTML = noticeHtml + aiHtml + cardsHtml;
+    }
+
+    async function exportExcel() {
+      const statusEl = document.getElementById("export-status");
+      statusEl.textContent = "正在產生 Excel...";
+      const payload = getFilterPayload();
+      const res = await fetch("/api/export", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      const blob = await res.blob();
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "美食推薦清單.xlsx";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+      statusEl.textContent = "✅ 已儲存至 System 資料夾並完成下載！";
+    }
+  </script>
+</body>
+</html>
