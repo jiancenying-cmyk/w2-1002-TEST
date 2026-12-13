@@ -127,7 +127,7 @@ def api_spin():
                 "location": location,
                 "match_mode": "empty",
                 "store": None,
-                "message": err_msg or f"目前在「{location}」查不到符合條件的真實店家。",
+                "message": err_msg or f"目前在「{location}」查不到符合條件的店家。",
                 "ai_recommendation": "",
             })
         chosen_category = {"name": all_matched[0].get("category", "小吃 / 滷味")}
