@@ -10,8 +10,16 @@
   <h1>🍽️ 選擇困難終結者</h1>
 
   <div class="top-bar">
-    <button class="scrape-btn" onclick="triggerScrape()">🕷️ 重新爬取美食資料</button>
-    <span id="scrape-status" class="status-text">已載入本地/預設美食資料庫</span>
+    <input
+      id="location-input"
+      type="text"
+      value="不限"
+      placeholder="輸入城市、區鄉鎮或商圈（如：基隆、台北西門町、虎尾）"
+      style="padding: 8px 14px; border: 1.5px solid #cbd5e1; border-radius: 999px; min-width: 220px; font-size: 14px;"
+    />
+    <button class="scrape-btn" type="button" onclick="detectCurrentLocation()">📍 定位目前位置</button>
+    <button class="scrape-btn" type="button" onclick="triggerScrape()">🕷️ 搜尋／更新此地美食</button>
+    <span id="scrape-status" class="status-text">走到哪查到哪（目前：不限地點）</span>
   </div>
 
   <div class="mode-switch">
@@ -111,6 +119,40 @@
   </section>
 
   <script>
+    function getCurrentLocation() {
+      const val = (document.getElementById("location-input").value || "").trim();
+      return val || "不限";
+    }
+
+    async function detectCurrentLocation() {
+      const statusEl = document.getElementById("scrape-status");
+      const inputEl = document.getElementById("location-input");
+      if (!navigator.geolocation) {
+        statusEl.textContent = "此瀏覽器不支援定位，請手動輸入地點";
+        return;
+      }
+      statusEl.textContent = "正在取得目前位置...";
+      navigator.geolocation.getCurrentPosition(
+        async (pos) => {
+          try {
+            const { latitude, longitude } = pos.coords;
+            const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${latitude}&lon=${longitude}&accept-language=zh-TW`;
+            const resp = await fetch(url);
+            const geo = await resp.json();
+            const addr = geo.address || {};
+            const place = addr.city || addr.town || addr.district || addr.county || "目前位置";
+            inputEl.value = place;
+            statusEl.textContent = `已定位至：${place}`;
+          } catch (e) {
+            statusEl.textContent = "定位完成，可手動輸入想查的地區";
+          }
+        },
+        () => {
+          statusEl.textContent = "未取得定位權限，請直接輸入所在地區";
+        }
+      );
+    }
+
     function switchMode(mode) {
       document.getElementById("btn-wheel").classList.toggle("active", mode === "wheel");
       document.getElementById("btn-filter").classList.toggle("active", mode === "filter");
@@ -139,27 +181,29 @@
 
     async function triggerScrape() {
       const statusEl = document.getElementById("scrape-status");
-      statusEl.textContent = "爬蟲更新中，請稍候...";
+      const location = getCurrentLocation();
+      statusEl.textContent = `正在搜尋「${location}」美食資料...`;
       try {
         const res = await fetch("/api/scrape", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ region: "虎尾" })
+          body: JSON.stringify({ region: location, location })
         });
         const data = await res.json();
         statusEl.textContent = data.message || "更新完成";
       } catch (err) {
-        statusEl.textContent = "爬蟲更新失敗，目前使用既有資料";
+        statusEl.textContent = "搜尋更新失敗，目前使用既有資料";
       }
     }
 
     async function spinWheel() {
       const mealTime = document.querySelector('input[name="wheel-time"]:checked').value;
       const budgetMax = document.querySelector('input[name="wheel-budget"]:checked').value;
+      const location = getCurrentLocation();
       const res = await fetch("/api/spin", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ meal_time: mealTime, budget_max: budgetMax })
+        body: JSON.stringify({ meal_time: mealTime, budget_max: budgetMax, location })
       });
       const data = await res.json();
 
@@ -184,11 +228,14 @@
         const budgetText = data.budget_max && data.budget_max !== "不限"
           ? `｜預算 $${data.budget_max} 以下`
           : "";
+        const locText = data.location && data.location !== "不限"
+          ? `｜地點：${data.location}`
+          : "";
         const aiHtml = data.ai_recommendation
           ? `<div class="ai-box"><strong>🤖 AI 推薦理由：</strong><br/>${formatAiText(data.ai_recommendation)}</div>`
           : "";
         document.getElementById("wheel-result").innerHTML =
-          renderStoreCard(data.store, `抽中類型：${data.category}${budgetText}`) + aiHtml;
+          renderStoreCard(data.store, `抽中類型：${data.category}${budgetText}${locText}`) + aiHtml;
       }, 900);
     }
 
@@ -197,6 +244,7 @@
         meal_time: document.querySelector('input[name="filter-time"]:checked').value,
         budget_max: document.querySelector('input[name="filter-budget"]:checked').value,
         category: document.querySelector('input[name="category"]:checked').value,
+        location: getCurrentLocation(),
       };
     }
 
@@ -215,7 +263,7 @@
         relaxed_budget: "💡 目前所選預算內暫無該類型店家，已自動放寬預算為你列出同類店家：",
         relaxed_category: "💡 目前所選時段與預算下暫無該類型店家，已改為推薦同條件其他類型：",
         relaxed_time_and_cat: "💡 條件較嚴格，已為你列出該時段可選店家：",
-        fallback_all: "💡 目前條件無完全符合，已為你列出系統內全部店家供參考："
+        fallback_all: "💡 目前條件無完全符合，已為你列出該地點可參考店家："
       };
 
       const noticeText = modeMessages[data.match_mode] || "";
@@ -249,7 +297,7 @@
       a.click();
       a.remove();
       window.URL.revokeObjectURL(url);
-      statusEl.textContent = "✅ 已儲存至 System 資料夾並完成下載！";
+      statusEl.textContent = "✅ 已產生並完成下載！";
     }
   </script>
 </body>

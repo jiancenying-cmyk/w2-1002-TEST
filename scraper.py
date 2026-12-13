@@ -4,7 +4,7 @@ import requests
 from bs4 import BeautifulSoup
 from data_store import (
     CATEGORIES,
-    DEFAULT_RESTAURANTS,
+    build_region_starter_restaurants,
     default_hours_by_meal_time,
     normalize_restaurant,
     save_restaurants_cache,
@@ -82,6 +82,7 @@ def _append_from_titles(
             scraped_items.append(
                 normalize_restaurant(
                     {
+                        "region": region,
                         "meal_time": meal_time,
                         "category": cat_name,
                         "store_name": clean_title,
@@ -89,33 +90,37 @@ def _append_from_titles(
                         "price_range": f"${max(50, p_max - 45)} - ${p_max}",
                         "price_max": p_max,
                         "business_hours": default_hours_by_meal_time(meal_time),
-                        "address": f"雲林縣{region}鎮市區",
+                        "address": f"{region} 美食周邊",
                         "source": "網路爬蟲",
                     }
                 )
             )
 
 
-def run_scraper(region: str = "虎尾") -> dict:
+def run_scraper(region: str = "不限") -> dict:
+    clean_region = (region or "").strip() or "不限"
     scraped_items: list[dict] = []
     seen_names: set[str] = set()
 
-    for cat in CATEGORIES:
-        titles = fetch_duckduckgo_snippets(f"{region} {cat['short']} 美食 推薦", limit=2)
-        _append_from_titles(titles, cat, region, seen_names, scraped_items)
+    if clean_region not in {"不限", "不限地點", "全部"}:
+        for cat in CATEGORIES:
+            titles = fetch_duckduckgo_snippets(f"{clean_region} {cat['short']} 美食 推薦", limit=2)
+            _append_from_titles(titles, cat, clean_region, seen_names, scraped_items)
 
-        if "宵夜" in cat.get("times", []):
-            night_titles = fetch_duckduckgo_snippets(f"{region} {cat['short']} 宵夜 推薦", limit=2)
-            _append_from_titles(
-                night_titles,
-                cat,
-                region,
-                seen_names,
-                scraped_items,
-                forced_meal_time="宵夜",
-            )
+            if "宵夜" in cat.get("times", []):
+                night_titles = fetch_duckduckgo_snippets(
+                    f"{clean_region} {cat['short']} 宵夜 推薦", limit=2
+                )
+                _append_from_titles(
+                    night_titles,
+                    cat,
+                    clean_region,
+                    seen_names,
+                    scraped_items,
+                    forced_meal_time="宵夜",
+                )
 
-    for base in DEFAULT_RESTAURANTS:
+    for base in build_region_starter_restaurants(clean_region):
         if base["store_name"] not in seen_names:
             seen_names.add(base["store_name"])
             scraped_items.append(normalize_restaurant(base))
@@ -123,6 +128,7 @@ def run_scraper(region: str = "虎尾") -> dict:
     save_restaurants_cache(scraped_items)
     live_count = sum(1 for item in scraped_items if item.get("source") == "網路爬蟲")
     return {
+        "region": clean_region,
         "total": len(scraped_items),
         "live_scraped": live_count,
         "items": scraped_items,
