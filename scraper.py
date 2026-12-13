@@ -1,6 +1,6 @@
 import math
 import re
-from urllib.parse import quote_plus, unquote
+from urllib.parse import quote_plus
 from bs4 import BeautifulSoup
 import requests
 from data_store import normalize_restaurant, save_restaurants_cache
@@ -10,7 +10,7 @@ HEADERS = {
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
         "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
     ),
-    "Accept-Language": "zh-TW,zh;q=0.9,en;q=0.8",
+    "Accept-Language": "zh-TW,zh;q=0.9,en-US;q=0.8,en;q=0.7",
 }
 
 OVERPASS_ENDPOINTS = [
@@ -89,7 +89,7 @@ def _geocode_region(region: str) -> dict | None:
                 "https://nominatim.openstreetmap.org/search"
                 f"?q={quote_plus(q)}&format=jsonv2&limit=1&accept-language=zh-TW"
             )
-            resp = requests.get(url, headers=HEADERS, timeout=7)
+            resp = requests.get(url, headers=HEADERS, timeout=8)
             resp.raise_for_status()
             data = resp.json()
             if isinstance(data, list) and data:
@@ -106,7 +106,8 @@ def _geocode_region(region: str) -> dict | None:
                     "north": north,
                     "east": east,
                 }
-        except Exception:
+        except Exception as exc:
+            print(f"[scraper] geocode 失敗 ({q}): {exc}")
             continue
     return None
 
@@ -170,13 +171,13 @@ def _format_osm_address(tags: dict, fallback_region: str, lat: float | None, lon
     if joined:
         return joined
     if lat is not None and lon is not None:
-        return f"{fallback_region}（{lat:.5f}, {lon:.5f}）"
+        return f"{fallback_region}（{float(lat):.5f}, {float(lon):.5f}）"
     return fallback_region
 
 
 def _query_overpass(south: float, west: float, north: float, east: float) -> list[dict]:
     ql = f"""
-    [out:json][timeout:18];
+    [out:json][timeout:15];
     (
       node["amenity"~"restaurant|fast_food|cafe|ice_cream|bar|food_court"]["name"]({south},{west},{north},{east});
       way["amenity"~"restaurant|fast_food|cafe|ice_cream|bar|food_court"]["name"]({south},{west},{north},{east});
@@ -187,15 +188,58 @@ def _query_overpass(south: float, west: float, north: float, east: float) -> lis
     """
     for endpoint in OVERPASS_ENDPOINTS:
         try:
-            resp = requests.post(endpoint, data={"data": ql}, headers=HEADERS, timeout=20)
+            resp = requests.post(endpoint, data={"data": ql}, headers=HEADERS, timeout=16)
             resp.raise_for_status()
             payload = resp.json()
             elements = payload.get("elements")
-            if isinstance(elements, list):
+            if isinstance(elements, list) and elements:
+                print(f"[scraper] Overpass ({endpoint}) 取得 {len(elements)} 筆")
                 return elements
-        except Exception:
+        except Exception as exc:
+            print(f"[scraper] Overpass ({endpoint}) 失敗: {exc}")
             continue
     return []
+
+
+def _query_nominatim_places(clean_region: str, south: float, west: float, north: float, east: float) -> list[dict]:
+    """Overpass 失敗或無結果時的備援：透過 Nominatim 搜尋區域內餐飲地標"""
+    district_match = re.search(r"(.+?[市縣].+?[區鎮鄉市])", clean_region)
+    area = district_match.group(1) if district_match else clean_region
+    keywords = [f"restaurant {area}", f"cafe {area}", f"美食 {area}", f"小吃 {area}"]
+    collected: list[dict] = []
+
+    for kw in keywords:
+        try:
+            url = (
+                "https://nominatim.openstreetmap.org/search"
+                f"?q={quote_plus(kw)}&format=jsonv2&addressdetails=1&limit=30"
+                f"&viewbox={west},{north},{east},{south}&bounded=0&accept-language=zh-TW"
+            )
+            resp = requests.get(url, headers=HEADERS, timeout=8)
+            resp.raise_for_status()
+            rows = resp.json()
+            if isinstance(rows, list):
+                for r in rows:
+                    name = (r.get("name") or "").strip()
+                    if not name:
+                        disp = (r.get("display_name") or "").split(",")[0].strip()
+                        name = disp
+                    if not name:
+                        continue
+                    collected.append({
+                        "store_name": name,
+                        "lat": r.get("lat"),
+                        "lon": r.get("lon"),
+                        "category_hint": r.get("type") or r.get("class") or "",
+                        "address": r.get("display_name") or area,
+                        "source": "OpenStreetMap 搜尋",
+                    })
+        except Exception as exc:
+            print(f"[scraper] Nominatim 搜尋 ({kw}) 失敗: {exc}")
+            continue
+
+    print(f"[scraper] Nominatim 備援共取得 {len(collected)} 筆")
+    return collected
 
 
 def _clean_store_candidate(raw_title: str) -> str:
@@ -209,7 +253,6 @@ def _clean_store_candidate(raw_title: str) -> str:
 
 
 def _fallback_web_search(clean_region: str, lat: float | None = None, lon: float | None = None) -> list[dict]:
-    """OSM 無資料時的免費網頁搜尋備援（僅收錄搜尋結果中出現的真實店名）"""
     district_match = re.search(r"(.+?[市縣].+?[區鎮鄉市])", clean_region)
     search_area = district_match.group(1) if district_match else clean_region
     query = f"{search_area} 美食 餐廳 店家"
@@ -252,8 +295,9 @@ def _fallback_web_search(clean_region: str, lat: float | None = None, lon: float
             )
             if len(found) >= 25:
                 break
-    except Exception:
-        pass
+        print(f"[scraper] 網頁搜尋備援取得 {len(found)} 筆")
+    except Exception as exc:
+        print(f"[scraper] 網頁搜尋備援失敗: {exc}")
     return found
 
 
@@ -325,6 +369,32 @@ def run_scraper(region: str = "不限", lat: float | None = None, lon: float | N
         if uniq not in seen:
             seen.add(uniq)
             items.append(norm_item)
+
+    if not items:
+        nom_rows = _query_nominatim_places(clean_region, south, west, north, east)
+        for row in nom_rows:
+            name = row["store_name"]
+            meal_time, category = _classify_text(f"{name} {row.get('category_hint', '')}")
+            norm_item = normalize_restaurant(
+                {
+                    "region": clean_region,
+                    "meal_time": meal_time,
+                    "category": category,
+                    "store_name": name,
+                    "recommended_food": _translate_cuisine(row.get("category_hint", "")) or "依現場菜單為主",
+                    "price_range": "依店家標示",
+                    "price_max": 0,
+                    "business_hours": "依地圖／現場標示",
+                    "address": row.get("address") or clean_region,
+                    "lat": row.get("lat"),
+                    "lon": row.get("lon"),
+                    "source": row.get("source") or "OpenStreetMap 搜尋",
+                }
+            )
+            uniq = (name, str(row.get("lat") or row.get("address") or ""))
+            if uniq not in seen:
+                seen.add(uniq)
+                items.append(norm_item)
 
     if not items:
         items = _fallback_web_search(clean_region, lat=lat, lon=lon)
