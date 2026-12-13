@@ -1,16 +1,10 @@
-import json
-import os
 import re
 from urllib.parse import quote_plus
 import requests
-from bs4 import BeautifulSoup
 from data_store import normalize_restaurant, save_restaurants_cache
 
 HEADERS = {
-    "User-Agent": (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
-    ),
+    "User-Agent": "GourmetFinderApp/1.0 (student-project; contact@example.com)",
     "Accept-Language": "zh-TW,zh;q=0.9,en;q=0.8",
 }
 
@@ -64,9 +58,17 @@ def _geocode_region(region: str) -> dict | None:
     if not clean_region or clean_region in {"不限", "不限地點", "全部"}:
         return None
 
-    queries = [clean_region]
-    if "台灣" not in clean_region and "臺灣" not in clean_region:
-        queries.append(f"{clean_region} 台灣")
+    # 若輸入包含「巷／弄／號」，也準備一份「縣市＋鄉鎮市區」備援座標
+    candidates = [clean_region]
+    district_match = re.search(r"(.+?[市縣].+?[區鎮鄉市])", clean_region)
+    if district_match and district_match.group(1) != clean_region:
+        candidates.append(district_match.group(1))
+
+    queries: list[str] = []
+    for c in candidates:
+        queries.append(c)
+        if "台灣" not in c and "臺灣" not in c:
+            queries.append(f"{c} 台灣")
 
     for q in queries:
         try:
@@ -74,14 +76,14 @@ def _geocode_region(region: str) -> dict | None:
                 "https://nominatim.openstreetmap.org/search"
                 f"?q={quote_plus(q)}&format=jsonv2&limit=1&accept-language=zh-TW"
             )
-            resp = requests.get(url, headers=HEADERS, timeout=8)
+            resp = requests.get(url, headers=HEADERS, timeout=6)
             resp.raise_for_status()
             data = resp.json()
             if isinstance(data, list) and data:
                 item = data[0]
                 lat = float(item["lat"])
                 lon = float(item["lon"])
-                delta = 0.015
+                delta = 0.03  # 約方圓 3 公里
                 return {
                     "display_name": item.get("display_name") or clean_region,
                     "lat": lat,
@@ -163,118 +165,18 @@ def _format_osm_address(tags: dict, fallback_region: str, lat: float | None, lon
     return fallback_region
 
 
-def _search_web_snippets(query: str, limit: int = 4) -> str:
-    url = f"https://html.duckduckgo.com/html/?q={quote_plus(query)}"
-    try:
-        resp = requests.get(url, headers=HEADERS, timeout=6)
-        resp.raise_for_status()
-        soup = BeautifulSoup(resp.text, "html.parser")
-        blocks = []
-        for res in soup.select(".result")[:limit]:
-            title = res.select_one(".result__title")
-            snippet = res.select_one(".result__snippet")
-            t_text = title.get_text(" ", strip=True) if title else ""
-            s_text = snippet.get_text(" ", strip=True) if snippet else ""
-            if t_text or s_text:
-                blocks.append(f"{t_text}：{s_text}")
-        return "\n".join(blocks)
-    except Exception:
-        return ""
-
-
-def _enrich_store_from_web(item: dict) -> dict:
-    """從網路搜尋摘要萃取該真實店家的營業時間、價格區間與推薦餐點"""
-    store_name = item["store_name"]
-    region = item["region"]
-    snippets = _search_web_snippets(f'"{store_name}" {region} 營業時間 價格 菜單')
-    if not snippets:
-        return item
-
-    api_key = os.getenv("GEMINI_API_KEY", "").strip()
-    if api_key:
-        try:
-            from google import genai  # type: ignore
-
-            client = genai.Client(api_key=api_key)
-            prompt = (
-                f"請根據以下關於「{store_name}（{region}）」的網路搜尋摘要，"
-                "整理出 JSON 格式（只輸出 JSON，不要 markdown 標記）：\n"
-                '{"business_hours": "營業時間，若摘要沒寫請填 null", '
-                '"price_range": "人均或餐點價格區間如 $80 - $150，若摘要沒寫請填 null", '
-                '"price_max": 最高價格整數或 0, '
-                '"recommended_food": "摘要提到的招牌餐點或菜色，若沒寫請填 null", '
-                '"address": "摘要提到的完整地址，若沒寫請填 null"}\n'
-                f"搜尋摘要：\n{snippets}"
-            )
-            resp = client.models.generate_content(
-                model="gemini-2.5-flash",
-                contents=prompt,
-            )
-            raw_text = (getattr(resp, "text", "") or "").strip()
-            raw_text = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_text)
-            parsed = json.loads(raw_text)
-            if isinstance(parsed, dict):
-                if parsed.get("business_hours"):
-                    item["business_hours"] = str(parsed["business_hours"]).strip()
-                if parsed.get("price_range"):
-                    item["price_range"] = str(parsed["price_range"]).strip()
-                if parsed.get("price_max"):
-                    try:
-                        item["price_max"] = int(parsed["price_max"])
-                    except (ValueError, TypeError):
-                        pass
-                if parsed.get("recommended_food"):
-                    item["recommended_food"] = str(parsed["recommended_food"]).strip()
-                if parsed.get("address") and "（" in item.get("address", ""):
-                    item["address"] = str(parsed["address"]).strip()
-                item["source"] = "地圖＋網路資訊"
-                return normalize_restaurant(item)
-        except Exception:
-            pass
-
-    # 若未設定 Gemini Key 或解析失敗，改用正規表達式從摘要抓時間與價格
-    hours_match = re.search(
-        r"(\d{1,2}:\d{2}\s*[-~～至]\s*\d{1,2}:\d{2})",
-        snippets,
-    )
-    if hours_match and item.get("business_hours") == "依地圖／現場標示":
-        item["business_hours"] = hours_match.group(1)
-        item["source"] = "地圖＋網路資訊"
-
-    price_range_match = re.search(
-        r"(?:\$|NT\$?\s*)?(\d{2,4})\s*[-~～至]\s*(?:\$|NT\$?\s*)?(\d{2,4})\s*元?",
-        snippets,
-    )
-    if price_range_match:
-        low, high = int(price_range_match.group(1)), int(price_range_match.group(2))
-        if 20 <= low <= high <= 5000:
-            item["price_range"] = f"${low} - ${high}"
-            item["price_max"] = high
-            item["source"] = "地圖＋網路資訊"
-    else:
-        single_price = re.search(r"(?:均消|平均消費|約)\s*(?:\$|NT\$?\s*)?(\d{2,4})\s*元?", snippets)
-        if single_price:
-            val = int(single_price.group(1))
-            if 20 <= val <= 5000:
-                item["price_range"] = f"約 ${val}"
-                item["price_max"] = val
-                item["source"] = "地圖＋網路資訊"
-
-    return normalize_restaurant(item)
-
-
 def _query_overpass(south: float, west: float, north: float, east: float) -> list[dict]:
     ql = f"""
-    [out:json][timeout:18];
+    [out:json][timeout:12];
     (
       node["amenity"~"restaurant|fast_food|cafe|ice_cream|bar"]["name"]({south},{west},{north},{east});
       way["amenity"~"restaurant|fast_food|cafe|ice_cream|bar"]["name"]({south},{west},{north},{east});
     );
-    out center 100;
+    out center 150;
     """
     for endpoint in OVERPASS_ENDPOINTS:
         try:
-            resp = requests.post(endpoint, data={"data": ql}, headers=HEADERS, timeout=22)
+            resp = requests.post(endpoint, data={"data": ql}, headers=HEADERS, timeout=14)
             resp.raise_for_status()
             payload = resp.json()
             elements = payload.get("elements")
@@ -289,7 +191,7 @@ def run_scraper(region: str = "不限", lat: float | None = None, lon: float | N
     clean_region = (region or "").strip() or "目前位置"
 
     if lat is not None and lon is not None:
-        delta = 0.015
+        delta = 0.03  # 約方圓 3 公里
         south, north = float(lat) - delta, float(lat) + delta
         west, east = float(lon) - delta, float(lon) + delta
     else:
@@ -298,7 +200,7 @@ def run_scraper(region: str = "不限", lat: float | None = None, lon: float | N
                 "region": clean_region,
                 "total": 0,
                 "live_scraped": 0,
-                "error": "請先定位或輸入具體地點（例如：雲林縣虎尾鎮）再查詢地圖店家。",
+                "error": "請先定位或輸入具體地點再查詢地圖店家。",
                 "items": [],
             }
         geo = _geocode_region(clean_region)
@@ -333,27 +235,24 @@ def run_scraper(region: str = "不限", lat: float | None = None, lon: float | N
         address = _format_osm_address(tags, clean_region, s_lat, s_lon)
         hours = (tags.get("opening_hours") or "").strip() or "依地圖／現場標示"
 
-        base_item = normalize_restaurant(
-            {
-                "region": clean_region,
-                "meal_time": meal_time,
-                "category": category,
-                "store_name": store_name,
-                "recommended_food": food_hint,
-                "price_range": "依店家標示",
-                "price_max": 0,
-                "business_hours": hours,
-                "address": address,
-                "lat": s_lat,
-                "lon": s_lon,
-                "source": "OpenStreetMap",
-            }
+        items.append(
+            normalize_restaurant(
+                {
+                    "region": clean_region,
+                    "meal_time": meal_time,
+                    "category": category,
+                    "store_name": store_name,
+                    "recommended_food": food_hint,
+                    "price_range": "依店家標示",
+                    "price_max": 0,
+                    "business_hours": hours,
+                    "address": address,
+                    "lat": s_lat,
+                    "lon": s_lon,
+                    "source": "OpenStreetMap",
+                }
+            )
         )
-        items.append(base_item)
-
-    # 針對前 15 家真實店家自動從網路摘要補齊營業時間、價格區間與招牌餐點（避免查詢過久逾時）
-    for idx in range(min(15, len(items))):
-        items[idx] = _enrich_store_from_web(items[idx])
 
     save_restaurants_cache(items)
     return {

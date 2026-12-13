@@ -28,7 +28,7 @@ def _get_category_pool(meal_time: str) -> list[dict]:
 
 def _match_location(item: dict, location: str) -> bool:
     loc = (location or "").strip()
-    if not loc or loc in {"不限", "不限地點", "全部"}:
+    if not loc or loc in {"不限", "不限地點", "全部", "目前位置"}:
         return True
     region_val = str(item.get("region", ""))
     addr_val = str(item.get("address", ""))
@@ -54,7 +54,15 @@ def _get_location_pool(
 ) -> tuple[list[dict], str]:
     loc = (location or "").strip()
     all_items = get_all_restaurants()
-    if not loc or loc in {"不限", "不限地點", "全部"}:
+
+    if lat is not None and lon is not None and auto_fetch:
+        summary = run_scraper(region=loc or "目前位置", lat=lat, lon=lon)
+        fetched = summary.get("items") or []
+        if fetched:
+            return fetched, ""
+        return [], summary.get("error", "")
+
+    if not loc or loc in {"不限", "不限地點", "全部", "目前位置"}:
         return all_items, ""
 
     matched_loc = [r for r in all_items if _match_location(r, loc)]
@@ -66,7 +74,7 @@ def _get_location_pool(
         fetched = summary.get("items") or []
         return fetched, summary.get("error", "")
 
-    return [], f"尚未取得「{loc}」的店家資料，請先點選「查詢地圖店家」。"
+    return [], f"尚未取得「{loc}」的店家資料，請先點選「查詢此地店家」。"
 
 
 def filter_restaurants(
@@ -133,30 +141,32 @@ def api_spin():
         if matched and mode == "exact":
             valid_pairs.append((cat, matched))
 
-    if not valid_pairs:
-        all_matched, _, err_msg = filter_restaurants(
-            meal_time=meal_time,
+    note_prefix = ""
+    if valid_pairs:
+        chosen_category, candidates = random.choice(valid_pairs)
+        picked_store = random.choice(candidates)
+    else:
+        fallback_items, _, err_msg = filter_restaurants(
+            meal_time="不限",
             category="不限",
-            budget_max=budget_max,
+            budget_max="不限",
             location=location,
             lat=lat,
             lon=lon,
         )
-        if not all_matched:
+        if not fallback_items:
             return jsonify({
                 "category": "",
                 "budget_max": budget_max,
                 "location": location,
                 "match_mode": "empty",
                 "store": None,
-                "message": err_msg or f"目前在「{location}」查不到符合條件的真實店家。",
+                "message": err_msg or f"目前在「{location}」地圖上查不到餐飲店家。",
                 "ai_recommendation": "",
             })
-        chosen_category = {"name": all_matched[0].get("category", "小吃 / 滷味")}
-        picked_store = random.choice(all_matched)
-    else:
-        chosen_category, candidates = random.choice(valid_pairs)
-        picked_store = random.choice(candidates)
+        picked_store = random.choice(fallback_items)
+        chosen_category = {"name": picked_store.get("category", "小吃 / 滷味")}
+        note_prefix = f"（該區「{meal_time}」標籤較少，已改從附近店家抽出）"
 
     ai_note = generate_ai_recommendation(
         stores=[picked_store],
@@ -164,11 +174,14 @@ def api_spin():
         category=chosen_category.get("name", "不限"),
         budget_max=budget_max,
     )
+    if note_prefix:
+        ai_note = f"{note_prefix}\n{ai_note}"
+
     return jsonify({
         "category": chosen_category.get("name", "不限"),
         "budget_max": budget_max,
         "location": location,
-        "match_mode": "exact",
+        "match_mode": "exact" if valid_pairs else "relaxed",
         "store": picked_store,
         "ai_recommendation": ai_note,
     })
@@ -213,7 +226,7 @@ def api_scrape():
     lat, lon = _parse_coords(payload)
     summary = run_scraper(region=region, lat=lat, lon=lon)
     msg = summary.get("error") or (
-        f"已完成「{summary['region']}」地圖查詢，共取得 {summary['total']} 筆真實店家資料。"
+        f"已完成「{summary['region']}」地圖查詢，共取得 {summary['total']} 筆店家資料。"
     )
     return jsonify({
         "message": msg,

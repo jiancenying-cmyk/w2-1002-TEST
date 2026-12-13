@@ -17,7 +17,7 @@
       placeholder="輸入城市、區鄉鎮或路名（如：雲林縣虎尾鎮）"
       style="padding: 8px 14px; border: 1.5px solid #cbd5e1; border-radius: 999px; min-width: 260px; font-size: 14px;"
     />
-    <button class="scrape-btn" type="button" onclick="detectCurrentLocation(true)">📍 重新精準定位</button>
+    <button class="scrape-btn" type="button" onclick="detectCurrentLocation(true)">📍 重新定位</button>
     <button class="scrape-btn" type="button" onclick="triggerScrape()">🗺️ 查詢此地店家</button>
     <span id="scrape-status" class="status-text">正在自動定位你的精準位置...</span>
   </div>
@@ -289,7 +289,7 @@
       const resultBox = document.getElementById("wheel-result");
 
       if (!location && (currentLat === null || currentLon === null)) {
-        resultBox.innerHTML = `<div class="card"><strong>⚠️ 尚未取得位置，請先按上方「📍 重新精準定位」或輸入地區名稱。</strong></div>`;
+        resultBox.innerHTML = `<div class="card"><strong>⚠️ 尚未取得位置，請先按上方「📍 重新定位」或輸入地區名稱。</strong></div>`;
         return;
       }
 
