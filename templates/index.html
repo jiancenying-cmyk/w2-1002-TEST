@@ -14,12 +14,12 @@
       id="location-input"
       type="text"
       value=""
-      placeholder="輸入城市、區鄉鎮或路名（如：雲林縣虎尾鎮）"
+      placeholder="輸入城市或區鄉鎮（如：雲林縣虎尾鎮）"
       style="padding: 8px 14px; border: 1.5px solid #cbd5e1; border-radius: 999px; min-width: 260px; font-size: 14px;"
     />
-    <button class="scrape-btn" type="button" onclick="detectCurrentLocation(true)">📍 重新精準定位</button>
+    <button class="scrape-btn" type="button" onclick="detectCurrentLocation(true)">📍 重新定位所在鄉鎮</button>
     <button class="scrape-btn" type="button" onclick="triggerScrape()">🗺️ 查詢此地店家（約5公里）</button>
-    <span id="scrape-status" class="status-text">正在自動定位你的精準位置...</span>
+    <span id="scrape-status" class="status-text">正在自動定位你的所在鄉鎮...</span>
   </div>
 
   <div class="mode-switch">
@@ -153,7 +153,7 @@
             currentLat = Number(data.latitude);
             currentLon = Number(data.longitude);
           }
-          statusEl.textContent = `已依網路位置定位至：${city}（可點選「重新精準定位」取得更精準位置）`;
+          statusEl.textContent = `已依網路位置定位至：${city}`;
           return true;
         }
       } catch (e) {}
@@ -166,31 +166,28 @@
 
       if (!navigator.geolocation) {
         const ok = await fallbackIpLocation();
-        if (!ok) statusEl.textContent = "此瀏覽器不支援定位，請手動輸入所在地區";
+        if (!ok) statusEl.textContent = "此瀏覽器不支援定位，請手動輸入所在鄉鎮";
         return;
       }
 
-      statusEl.textContent = "正在取得精準 GPS 位置...";
+      statusEl.textContent = "正在取得所在位置...";
       navigator.geolocation.getCurrentPosition(
         async (pos) => {
           try {
-            const { latitude, longitude, accuracy } = pos.coords;
+            const { latitude, longitude } = pos.coords;
             currentLat = latitude;
             currentLon = longitude;
 
-            const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${latitude}&lon=${longitude}&zoom=18&addressdetails=1&accept-language=zh-TW`;
+            const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${latitude}&lon=${longitude}&zoom=14&addressdetails=1&accept-language=zh-TW`;
             const resp = await fetch(url);
             const geo = await resp.json();
             const addr = geo.address || {};
 
             const countyOrCity = addr.city || addr.county || "";
             const area = addr.district || addr.town || addr.suburb || addr.quarter || addr.village || "";
-            const road = addr.road || addr.pedestrian || "";
 
             let place = "";
-            if (countyOrCity && area && road) {
-              place = `${countyOrCity}${area}${road}`;
-            } else if (countyOrCity && area) {
+            if (countyOrCity && area) {
               place = `${countyOrCity}${area}`;
             } else if (area) {
               place = area;
@@ -201,8 +198,7 @@
             }
 
             inputEl.value = place;
-            const accText = accuracy ? `（誤差約 ${Math.round(accuracy)} 公尺）` : "";
-            statusEl.textContent = `已精準定位：${place}${accText}`;
+            statusEl.textContent = `已定位至：${place}`;
 
             if (autoFetchStores) {
               await triggerScrape();
@@ -214,7 +210,7 @@
         async () => {
           const ok = await fallbackIpLocation();
           if (!ok) {
-            statusEl.textContent = "瀏覽器未允許定位權限，請點網址列左側開啟「位置」權限或手動輸入地區";
+            statusEl.textContent = "瀏覽器未允許定位權限，請點網址列左側開啟「位置」權限或手動輸入鄉鎮";
           }
         },
         {
@@ -259,7 +255,7 @@
       const statusEl = document.getElementById("scrape-status");
       const location = getCurrentLocation();
       if (!location && (currentLat === null || currentLon === null)) {
-        statusEl.textContent = "請先按「重新精準定位」或輸入地點";
+        statusEl.textContent = "請先按「重新定位所在鄉鎮」或輸入地點";
         return;
       }
       statusEl.textContent = `正在查詢「${location || "目前座標"}」約 5 公里內真實店家...`;
@@ -288,7 +284,7 @@
       const resultBox = document.getElementById("wheel-result");
 
       if (!location && (currentLat === null || currentLon === null)) {
-        resultBox.innerHTML = `<div class="card"><strong>⚠️ 尚未取得位置，請先按上方「📍 重新精準定位」或輸入地區名稱。</strong></div>`;
+        resultBox.innerHTML = `<div class="card"><strong>⚠️ 尚未取得位置，請先按上方「📍 重新定位所在鄉鎮」或輸入地區名稱。</strong></div>`;
         return;
       }
 
@@ -388,7 +384,7 @@
       const payload = getFilterPayload();
       const box = document.getElementById("filter-result");
       if (!getCurrentLocation() && (currentLat === null || currentLon === null)) {
-        box.innerHTML = `<div class="card"><strong>⚠️ 尚未取得位置，請先按上方「📍 重新精準定位」或輸入地區名稱。</strong></div>`;
+        box.innerHTML = `<div class="card"><strong>⚠️ 尚未取得位置，請先按上方「📍 重新定位所在鄉鎮」或輸入地區名稱。</strong></div>`;
         return;
       }
 
