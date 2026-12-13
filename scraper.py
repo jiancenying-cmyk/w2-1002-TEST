@@ -1,11 +1,15 @@
 import math
 import re
-from urllib.parse import quote_plus
+from urllib.parse import quote_plus, unquote
+from bs4 import BeautifulSoup
 import requests
 from data_store import normalize_restaurant, save_restaurants_cache
 
 HEADERS = {
-    "User-Agent": "GourmetFinderApp/1.0 (student-project; contact@example.com)",
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+    ),
     "Accept-Language": "zh-TW,zh;q=0.9,en;q=0.8",
 }
 
@@ -49,7 +53,6 @@ CUISINE_ZH_MAP = {
 
 
 def _bbox_for_radius_km(lat: float, lon: float, radius_km: float = 5.0) -> tuple[float, float, float, float]:
-    """依中心點與公里半徑計算經緯度外接框（約 5 公里）"""
     lat_delta = radius_km / 111.0
     cos_lat = max(0.2, math.cos(math.radians(lat)))
     lon_delta = radius_km / (111.0 * cos_lat)
@@ -108,12 +111,8 @@ def _geocode_region(region: str) -> dict | None:
     return None
 
 
-def _classify_osm_tags(tags: dict) -> tuple[str, str, str]:
-    amenity = (tags.get("amenity") or "").lower()
-    shop = (tags.get("shop") or "").lower()
-    cuisine = (tags.get("cuisine") or "").lower()
-    name = (tags.get("name") or "").strip()
-    combined = f"{amenity} {shop} {cuisine} {name}".lower()
+def _classify_text(text: str, amenity: str = "", shop: str = "") -> tuple[str, str]:
+    combined = f"{amenity} {shop} {text}".lower()
 
     if amenity == "cafe" or shop in {"coffee", "tea", "beverages"} or any(
         k in combined for k in ("coffee", "cafe", "tea", "飲料", "手搖", "咖啡", "茶")
@@ -148,21 +147,16 @@ def _classify_osm_tags(tags: dict) -> tuple[str, str, str]:
     else:
         category = "小吃 / 滷味"
 
-    opening = (tags.get("opening_hours") or "").strip()
-    if any(k in combined for k in ("宵夜", "消夜", "深夜", "鹹酥雞", "串燒", "滷味")) or any(
-        h in opening for h in ("00:", "01:", "02:", "23:", "22:")
-    ):
+    if any(k in combined for k in ("宵夜", "消夜", "深夜", "鹹酥雞", "串燒", "滷味")):
         meal_time = "宵夜"
-    elif "早餐" in category or any(h in opening for h in ("05:", "06:", "07:", "08:")):
+    elif "早餐" in category:
         meal_time = "早餐"
     elif category in {"火鍋 / 湯鍋", "燒烤 / 串燒", "異國料理"}:
         meal_time = "晚餐"
     else:
         meal_time = "午餐"
 
-    zh_cuisine = _translate_cuisine(tags.get("cuisine") or "")
-    food_hint = zh_cuisine if zh_cuisine else "依現場菜單為主"
-    return meal_time, category, food_hint
+    return meal_time, category
 
 
 def _format_osm_address(tags: dict, fallback_region: str, lat: float | None, lon: float | None) -> str:
@@ -182,7 +176,7 @@ def _format_osm_address(tags: dict, fallback_region: str, lat: float | None, lon
 
 def _query_overpass(south: float, west: float, north: float, east: float) -> list[dict]:
     ql = f"""
-    [out:json][timeout:20];
+    [out:json][timeout:18];
     (
       node["amenity"~"restaurant|fast_food|cafe|ice_cream|bar|food_court"]["name"]({south},{west},{north},{east});
       way["amenity"~"restaurant|fast_food|cafe|ice_cream|bar|food_court"]["name"]({south},{west},{north},{east});
@@ -193,7 +187,7 @@ def _query_overpass(south: float, west: float, north: float, east: float) -> lis
     """
     for endpoint in OVERPASS_ENDPOINTS:
         try:
-            resp = requests.post(endpoint, data={"data": ql}, headers=HEADERS, timeout=24)
+            resp = requests.post(endpoint, data={"data": ql}, headers=HEADERS, timeout=20)
             resp.raise_for_status()
             payload = resp.json()
             elements = payload.get("elements")
@@ -202,6 +196,65 @@ def _query_overpass(south: float, west: float, north: float, east: float) -> lis
         except Exception:
             continue
     return []
+
+
+def _clean_store_candidate(raw_title: str) -> str:
+    cleaned = re.split(r"\s*[-–—|｜/／]\s*", (raw_title or "").strip())[0]
+    cleaned = re.sub(r"\[[^\]]*\]|\([^)]*\)|【[^】]*】", "", cleaned).strip()
+    if len(cleaned) < 2 or len(cleaned) > 28:
+        return ""
+    if any(w in cleaned for w in ("推薦", "必吃", "懶人包", "排行", "美食地圖", "精選", "分店", "評論")):
+        return ""
+    return cleaned
+
+
+def _fallback_web_search(clean_region: str, lat: float | None = None, lon: float | None = None) -> list[dict]:
+    """OSM 無資料時的免費網頁搜尋備援（僅收錄搜尋結果中出現的真實店名）"""
+    district_match = re.search(r"(.+?[市縣].+?[區鎮鄉市])", clean_region)
+    search_area = district_match.group(1) if district_match else clean_region
+    query = f"{search_area} 美食 餐廳 店家"
+    url = f"https://html.duckduckgo.com/html/?q={quote_plus(query)}"
+
+    found: list[dict] = []
+    seen: set[str] = set()
+    try:
+        resp = requests.get(url, headers=HEADERS, timeout=10)
+        resp.raise_for_status()
+        soup = BeautifulSoup(resp.text, "html.parser")
+        for res in soup.select(".result"):
+            title_el = res.select_one(".result__title")
+            snippet_el = res.select_one(".result__snippet")
+            title_text = title_el.get_text(" ", strip=True) if title_el else ""
+            snippet_text = snippet_el.get_text(" ", strip=True) if snippet_el else ""
+            name = _clean_store_candidate(title_text)
+            if not name or name in seen:
+                continue
+            seen.add(name)
+
+            meal_time, category = _classify_text(f"{name} {snippet_text}")
+            found.append(
+                normalize_restaurant(
+                    {
+                        "region": clean_region,
+                        "meal_time": meal_time,
+                        "category": category,
+                        "store_name": name,
+                        "recommended_food": snippet_text[:45] if snippet_text else "依現場菜單為主",
+                        "price_range": "依店家標示",
+                        "price_max": 0,
+                        "business_hours": "依現場／地圖標示",
+                        "address": search_area,
+                        "lat": lat,
+                        "lon": lon,
+                        "source": "網頁搜尋備援",
+                    }
+                )
+            )
+            if len(found) >= 25:
+                break
+    except Exception:
+        pass
+    return found
 
 
 def run_scraper(region: str = "不限", lat: float | None = None, lon: float | None = None) -> dict:
@@ -215,7 +268,7 @@ def run_scraper(region: str = "不限", lat: float | None = None, lon: float | N
                 "region": clean_region,
                 "total": 0,
                 "live_scraped": 0,
-                "error": "請先定位或輸入具體地點再查詢地圖店家。",
+                "error": "請先定位或輸入具體地點再查詢店家。",
                 "items": [],
             }
         geo = _geocode_region(clean_region)
@@ -243,7 +296,11 @@ def run_scraper(region: str = "不限", lat: float | None = None, lon: float | N
         s_lat = el.get("lat") if el.get("lat") is not None else center.get("lat")
         s_lon = el.get("lon") if el.get("lon") is not None else center.get("lon")
 
-        meal_time, category, food_hint = _classify_osm_tags(tags)
+        amenity = (tags.get("amenity") or "").lower()
+        shop = (tags.get("shop") or "").lower()
+        zh_cuisine = _translate_cuisine(tags.get("cuisine") or "")
+        meal_time, category = _classify_text(f"{store_name} {zh_cuisine}", amenity=amenity, shop=shop)
+        food_hint = zh_cuisine if zh_cuisine else "依現場菜單為主"
         address = _format_osm_address(tags, clean_region, s_lat, s_lon)
         hours = (tags.get("opening_hours") or "").strip() or "依地圖／現場標示"
 
@@ -269,12 +326,15 @@ def run_scraper(region: str = "不限", lat: float | None = None, lon: float | N
             seen.add(uniq)
             items.append(norm_item)
 
+    if not items:
+        items = _fallback_web_search(clean_region, lat=lat, lon=lon)
+
     merged_all = save_restaurants_cache(items, merge_existing=True)
     return {
         "region": clean_region,
         "total": len(items),
         "cached_total": len(merged_all),
         "live_scraped": len(items),
-        "error": "" if items else f"「{clean_region}」方圓約 5 公里地圖目前尚無已標註店名的餐飲資料。",
+        "error": "" if items else f"目前地圖與網頁搜尋暫時未取得「{clean_region}」方圓約 5 公里內的店家資料。",
         "items": items,
     }
