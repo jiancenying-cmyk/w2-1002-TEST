@@ -15,10 +15,11 @@ def build_excel_bytes(stores: list[dict]) -> bytes:
         "適合時段",
         "餐點類型",
         "店家名稱",
-        "推薦食物",
+        "菜色／標籤",
         "價格區間",
         "營業時間",
         "地址",
+        "資料來源",
         "Google Maps 導航連結",
     ]
     ws.append(headers)
@@ -42,6 +43,7 @@ def build_excel_bytes(stores: list[dict]) -> bytes:
             s.get("price_range", ""),
             s.get("business_hours", ""),
             s.get("address", ""),
+            s.get("source", ""),
             s.get("map_url", ""),
         ])
 
@@ -52,12 +54,13 @@ def build_excel_bytes(stores: list[dict]) -> bytes:
     col_widths = {
         "A": 12,
         "B": 24,
-        "C": 24,
-        "D": 28,
+        "C": 26,
+        "D": 24,
         "E": 16,
-        "F": 18,
-        "G": 32,
-        "H": 48,
+        "F": 20,
+        "G": 34,
+        "H": 16,
+        "I": 48,
     }
     for col_letter, width in col_widths.items():
         ws.column_dimensions[col_letter].width = width

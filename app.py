@@ -2,12 +2,7 @@ from io import BytesIO
 import random
 from flask import Flask, jsonify, render_template, request, send_file
 from ai_recommender import generate_ai_recommendation
-from data_store import (
-    CATEGORIES,
-    MEAL_TIMES,
-    build_region_starter_restaurants,
-    get_all_restaurants,
-)
+from data_store import CATEGORIES, MEAL_TIMES, get_all_restaurants
 from exporter import save_excel_to_project
 from scraper import run_scraper
 
@@ -28,10 +23,6 @@ def _get_category_pool(meal_time: str) -> list[dict]:
         matched = [c for c in CATEGORIES if meal_time in c.get("times", [])]
         if matched:
             return matched
-        if meal_time == "宵夜":
-            fallback = [c for c in CATEGORIES if c.get("name") not in {"早餐", "早午餐"}]
-            if fallback:
-                return fallback
     return list(CATEGORIES)
 
 
@@ -44,15 +35,22 @@ def _match_location(item: dict, location: str) -> bool:
     return (loc in region_val) or (region_val in loc) or (loc in addr_val)
 
 
-def _get_location_pool(location: str) -> list[dict]:
+def _get_location_pool(location: str, auto_fetch: bool = True) -> tuple[list[dict], str]:
     loc = (location or "").strip()
     all_items = get_all_restaurants()
     if not loc or loc in {"不限", "不限地點", "全部"}:
-        return all_items
+        return all_items, ""
+
     matched_loc = [r for r in all_items if _match_location(r, loc)]
     if matched_loc:
-        return matched_loc
-    return build_region_starter_restaurants(loc)
+        return matched_loc, ""
+
+    if auto_fetch:
+        summary = run_scraper(region=loc)
+        fetched = summary.get("items") or []
+        return fetched, summary.get("error", "")
+
+    return [], f"尚未取得「{loc}」的店家資料，請先點選「查詢地圖店家」。"
 
 
 def filter_restaurants(
@@ -60,69 +58,27 @@ def filter_restaurants(
     category: str = "",
     budget_max: str = "",
     location: str = "",
-    min_results: int = 6,
-) -> tuple[list[dict], str]:
-    base_items = _get_location_pool(location)
+) -> tuple[list[dict], str, str]:
+    base_items, fetch_msg = _get_location_pool(location, auto_fetch=True)
+    if not base_items:
+        return [], "empty", fetch_msg
 
-    def apply_conds(items: list[dict], t: str, c: str, b: str) -> list[dict]:
-        res = items
-        if t and t != "不限":
-            res = [r for r in res if r.get("meal_time") == t]
-        if c and c != "不限":
-            res = [r for r in res if r.get("category") == c]
-        if b and b != "不限":
-            try:
-                limit = int(b)
-                res = [r for r in res if int(r.get("price_max", 0)) <= limit]
-            except (ValueError, TypeError):
-                pass
-        return res
-
-    exact = apply_conds(base_items, meal_time, category, budget_max)
-    if exact:
-        merged: list[dict] = []
-        seen_keys: set[tuple[str, str]] = set()
-
-        def add_unique(rows: list[dict]) -> None:
-            for r in rows:
-                key = (str(r.get("store_name", "")), str(r.get("address", "")))
-                if key not in seen_keys:
-                    seen_keys.add(key)
-                    merged.append(r)
-
-        add_unique(exact)
-        if len(merged) < min_results:
-            add_unique(apply_conds(base_items, meal_time, category, "不限"))
-        if len(merged) < min_results:
-            add_unique(apply_conds(base_items, meal_time, "不限", budget_max))
-        if len(merged) < min_results:
-            add_unique(apply_conds(base_items, meal_time, "不限", "不限"))
-        if len(merged) < min_results:
-            add_unique(apply_conds(base_items, "不限", "不限", budget_max))
-        if len(merged) < min_results:
-            add_unique(base_items)
-
-        mode = "exact" if len(exact) >= min_results else "enriched"
-        return merged, mode
-
-    relaxed_budget = apply_conds(base_items, meal_time, category, "不限")
-    if relaxed_budget:
-        return relaxed_budget, "relaxed_budget"
-
-    relaxed_cat = apply_conds(base_items, meal_time, "不限", budget_max)
-    if relaxed_cat:
-        return relaxed_cat, "relaxed_category"
-
-    by_time = apply_conds(base_items, meal_time, "不限", "不限")
-    if by_time:
-        return by_time, "relaxed_time_and_cat"
-
+    res = base_items
+    if meal_time and meal_time != "不限":
+        res = [r for r in res if r.get("meal_time") == meal_time]
+    if category and category != "不限":
+        res = [r for r in res if r.get("category") == category]
     if budget_max and budget_max != "不限":
-        by_budget = apply_conds(base_items, "不限", "不限", budget_max)
-        if by_budget:
-            return by_budget, "relaxed_time_and_category_to_budget"
+        try:
+            limit = int(budget_max)
+            # 僅在店家有明確價格上限時篩選；若為依店家標示（0）則保留供參考
+            res = [r for r in res if int(r.get("price_max", 0)) in (0,) or int(r.get("price_max", 0)) <= limit]
+        except (ValueError, TypeError):
+            pass
 
-    return base_items, "fallback_all"
+    if res:
+        return res, "exact", ""
+    return [], "no_match", ""
 
 
 @app.route("/")
@@ -143,37 +99,43 @@ def api_spin():
 
     pool = _get_category_pool(meal_time)
     if not pool:
-        pool = [{"name": "不限", "times": _ensure_meal_times()}]
+        pool = [{"name": "小吃 / 滷味", "times": _ensure_meal_times()}]
 
     valid_pairs: list[tuple[dict, list[dict]]] = []
     for cat in pool:
         cat_name = cat.get("name", "不限")
-        matched, mode = filter_restaurants(
+        matched, mode, _ = filter_restaurants(
             meal_time=meal_time,
             category=cat_name,
             budget_max=budget_max,
             location=location,
         )
-        if matched and mode in ("exact", "enriched", "relaxed_category"):
+        if matched and mode == "exact":
             valid_pairs.append((cat, matched))
 
-    if valid_pairs:
-        chosen_category, candidates = random.choice(valid_pairs)
-        match_mode = "exact"
-    else:
-        chosen_category = random.choice(pool)
-        cat_name = chosen_category.get("name", "不限")
-        candidates, match_mode = filter_restaurants(
+    if not valid_pairs:
+        all_matched, _, err_msg = filter_restaurants(
             meal_time=meal_time,
-            category=cat_name,
+            category="不限",
             budget_max=budget_max,
             location=location,
         )
-        if not candidates:
-            candidates = _get_location_pool(location)
-            match_mode = "fallback_all"
+        if not all_matched:
+            return jsonify({
+                "category": "",
+                "budget_max": budget_max,
+                "location": location,
+                "match_mode": "empty",
+                "store": None,
+                "message": err_msg or f"目前在「{location}」查不到符合條件的真實店家。",
+                "ai_recommendation": "",
+            })
+        chosen_category = {"name": all_matched[0].get("category", "小吃 / 滷味")}
+        picked_store = random.choice(all_matched)
+    else:
+        chosen_category, candidates = random.choice(valid_pairs)
+        picked_store = random.choice(candidates)
 
-    picked_store = random.choice(candidates)
     ai_note = generate_ai_recommendation(
         stores=[picked_store],
         meal_time=meal_time,
@@ -184,7 +146,7 @@ def api_spin():
         "category": chosen_category.get("name", "不限"),
         "budget_max": budget_max,
         "location": location,
-        "match_mode": match_mode,
+        "match_mode": "exact",
         "store": picked_store,
         "ai_recommendation": ai_note,
     })
@@ -198,7 +160,7 @@ def api_search():
     budget_max = str(payload.get("budget_max", "不限")).strip() or "不限"
     location = str(payload.get("location", "不限")).strip() or "不限"
 
-    matched, match_mode = filter_restaurants(
+    matched, match_mode, err_msg = filter_restaurants(
         meal_time=meal_time,
         category=category,
         budget_max=budget_max,
@@ -213,6 +175,7 @@ def api_search():
     return jsonify({
         "results": matched,
         "match_mode": match_mode,
+        "message": err_msg,
         "location": location,
         "ai_recommendation": ai_note,
     })
@@ -223,8 +186,11 @@ def api_scrape():
     payload = request.get_json(silent=True) or {}
     region = (payload.get("region") or payload.get("location") or "不限").strip() or "不限"
     summary = run_scraper(region=region)
+    msg = summary.get("error") or (
+        f"已完成「{summary['region']}」地圖查詢，共取得 {summary['total']} 筆真實店家資料。"
+    )
     return jsonify({
-        "message": f"已完成「{summary['region']}」美食更新，共整理 {summary['total']} 筆資料（即時抓取 {summary['live_scraped']} 筆）。",
+        "message": msg,
         "total": summary["total"],
         "live_scraped": summary["live_scraped"],
     })
@@ -238,14 +204,13 @@ def api_export():
     budget_max = str(payload.get("budget_max", "不限")).strip() or "不限"
     location = str(payload.get("location", "不限")).strip() or "不限"
 
-    matched, _ = filter_restaurants(
+    matched, _, _ = filter_restaurants(
         meal_time=meal_time,
         category=category,
         budget_max=budget_max,
         location=location,
     )
-    target_rows = matched if matched else _get_location_pool(location)
-    excel_bytes, saved_path = save_excel_to_project(target_rows, "美食推薦清單.xlsx")
+    excel_bytes, saved_path = save_excel_to_project(matched, "美食推薦清單.xlsx")
 
     response = send_file(
         BytesIO(excel_bytes),

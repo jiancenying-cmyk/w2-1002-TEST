@@ -17,7 +17,7 @@ def generate_ai_recommendation(
     budget_max: str = "不限",
 ) -> str:
     if not stores:
-        return "目前沒有符合條件的店家，建議放寬預算上限或選擇「不限」後再讓 AI 為你分析。"
+        return "目前此地點與條件下查無符合的店家，建議切換地點或放寬時段／類型條件。"
 
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
     budget_label = _format_budget_label(budget_max)
@@ -25,16 +25,10 @@ def generate_ai_recommendation(
     summary_lines = [
         (
             f"- {s['store_name']}（{s['meal_time']}｜{s['category']}｜"
-            f"營業時間：{s.get('business_hours', '未標示')}｜{s['price_range']}｜招牌：{s['recommended_food']}）"
+            f"營業時間：{s.get('business_hours', '依地圖／現場標示')}｜{s['price_range']}｜地址：{s['address']}）"
         )
         for s in top_stores
     ]
-
-    meal_hint = ""
-    if meal_time == "宵夜":
-        meal_hint = "若為宵夜時段，請特別留意營業時間是否開到深夜，並考量份量與熱食口感。"
-    elif budget_label != "不限":
-        meal_hint = f"請優先考量符合「{budget_label}」預算上限的選項。"
 
     if api_key:
         try:
@@ -42,10 +36,9 @@ def generate_ai_recommendation(
 
             client = genai.Client(api_key=api_key)
             prompt = (
-                "你是繁體中文的校園美食推薦助手。請根據以下條件與候選店家，"
-                "挑出最適合的 1～2 家並用簡短條列說明推薦理由（約 80～140 字，可適度提到營業時間與價格）：\n"
+                "你是繁體中文的美食推薦助手。請根據以下條件與地圖查詢到的候選店家，"
+                "挑出 1～2 家並用簡短條列說明推薦理由（約 80～140 字，不可捏造未提供的價格或菜單）：\n"
                 f"時段：{meal_time}，類型：{category}，預算上限：{budget_label}\n"
-                f"{meal_hint}\n"
                 "候選店家：\n" + "\n".join(summary_lines)
             )
             response = client.models.generate_content(
@@ -58,14 +51,8 @@ def generate_ai_recommendation(
             pass
 
     best = top_stores[0]
-    hours = best.get("business_hours", "未標示")
-    reason_parts = [
-        f"在「時段：{meal_time}、類型：{category}、預算：{budget_label}」條件下，優先推薦 **{best['store_name']}**。",
-        f"主打「{best['recommended_food']}」，營業時間為 {hours}，價格落在 {best['price_range']}。",
-    ]
-    if meal_time == "宵夜":
-        reason_parts.append("宵夜出門前建議再次確認當日營業時段與晚間供應狀況。")
-    if len(top_stores) > 1:
-        others = "、".join(s["store_name"] for s in top_stores[1:])
-        reason_parts.append(f"若想換換口味，也可參考：{others}。")
-    return " ".join(reason_parts)
+    return (
+        f"在「地點：{best['region']}、時段：{meal_time}、類型：{category}、預算：{budget_label}」條件下，"
+        f"推薦 **{best['store_name']}**（地址：{best['address']}，營業時間：{best.get('business_hours', '依地圖／現場標示')}）。"
+        f"出發前可點選 Google Maps 連結確認最新營業與菜單資訊。"
+    )
