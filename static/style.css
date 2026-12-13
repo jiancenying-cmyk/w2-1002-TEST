@@ -114,6 +114,12 @@ h1 {
   transition: all 0.15s ease;
 }
 
+.pill-option input[value="宵夜"] + span {
+  border-color: #a5b4fc;
+  background: #eef2ff;
+  color: #3730a3;
+}
+
 .pill-option span:hover {
   border-color: #3b82f6;
   background: #eff6ff;
@@ -125,6 +131,13 @@ h1 {
   border-color: #2563eb;
   font-weight: bold;
   box-shadow: 0 2px 8px rgba(37, 99, 235, 0.25);
+}
+
+.pill-option input[value="宵夜"]:checked + span {
+  background: #312e81;
+  color: #fff;
+  border-color: #312e81;
+  box-shadow: 0 2px 8px rgba(49, 46, 129, 0.28);
 }
 
 .cat-card-grid {
@@ -206,6 +219,7 @@ h1 {
   flex-direction: column;
   align-items: center;
   gap: 4px;
+  transition: all 0.08s ease;
 }
 
 .wheel-slot .slot-icon {
@@ -218,7 +232,6 @@ h1 {
   border-color: #d97706;
   transform: scale(1.04);
   box-shadow: 0 4px 12px rgba(245, 158, 11, 0.35);
-  transition: all 0.08s ease;
 }
 
 .action-row {

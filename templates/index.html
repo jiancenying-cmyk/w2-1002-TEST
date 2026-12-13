@@ -3,11 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>早中晚美食推薦系統</title>
+  <title>選擇困難終結者</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
 </head>
 <body>
-  <h1>🍽️ 早中晚美食推薦系統</h1>
+  <h1>🍽️ 選擇困難終結者</h1>
 
   <div class="top-bar">
     <button class="scrape-btn" onclick="triggerScrape()">🕷️ 重新爬取美食資料</button>
@@ -28,6 +28,17 @@
         <label class="pill-option"><input type="radio" name="wheel-time" value="早餐" /><span>🌅 早餐</span></label>
         <label class="pill-option"><input type="radio" name="wheel-time" value="午餐" /><span>☀️ 午餐</span></label>
         <label class="pill-option"><input type="radio" name="wheel-time" value="晚餐" /><span>🌙 晚餐</span></label>
+        <label class="pill-option"><input type="radio" name="wheel-time" value="宵夜" /><span>🌃 宵夜</span></label>
+      </div>
+    </div>
+
+    <div class="section-block">
+      <span class="section-title">💰 轉盤預算上限：</span>
+      <div class="pill-group">
+        <label class="pill-option"><input type="radio" name="wheel-budget" value="不限" checked /><span>♾️ 不限</span></label>
+        <label class="pill-option"><input type="radio" name="wheel-budget" value="100" /><span>🪙 100 元以下</span></label>
+        <label class="pill-option"><input type="radio" name="wheel-budget" value="150" /><span>💵 150 元以下</span></label>
+        <label class="pill-option"><input type="radio" name="wheel-budget" value="250" /><span>💳 250 元以下</span></label>
       </div>
     </div>
 
@@ -54,6 +65,7 @@
         <label class="pill-option"><input type="radio" name="filter-time" value="早餐" /><span>🌅 早餐</span></label>
         <label class="pill-option"><input type="radio" name="filter-time" value="午餐" /><span>☀️ 午餐</span></label>
         <label class="pill-option"><input type="radio" name="filter-time" value="晚餐" /><span>🌙 晚餐</span></label>
+        <label class="pill-option"><input type="radio" name="filter-time" value="宵夜" /><span>🌃 宵夜</span></label>
       </div>
     </div>
 
@@ -143,10 +155,11 @@
 
     async function spinWheel() {
       const mealTime = document.querySelector('input[name="wheel-time"]:checked').value;
+      const budgetMax = document.querySelector('input[name="wheel-budget"]:checked').value;
       const res = await fetch("/api/spin", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ meal_time: mealTime })
+        body: JSON.stringify({ meal_time: mealTime, budget_max: budgetMax })
       });
       const data = await res.json();
 
@@ -168,11 +181,14 @@
             s.classList.add("highlight");
           }
         });
+        const budgetText = data.budget_max && data.budget_max !== "不限"
+          ? `｜預算 $${data.budget_max} 以下`
+          : "";
         const aiHtml = data.ai_recommendation
           ? `<div class="ai-box"><strong>🤖 AI 推薦理由：</strong><br/>${formatAiText(data.ai_recommendation)}</div>`
           : "";
         document.getElementById("wheel-result").innerHTML =
-          renderStoreCard(data.store, `抽中類型：${data.category}`) + aiHtml;
+          renderStoreCard(data.store, `抽中類型：${data.category}${budgetText}`) + aiHtml;
       }, 900);
     }
 

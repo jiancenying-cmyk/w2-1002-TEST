@@ -1,7 +1,7 @@
 from io import BytesIO
 from pathlib import Path
 from openpyxl import Workbook
-from openpyxl.styles import Font, PatternFill
+from openpyxl.styles import Alignment, Font, PatternFill
 
 BASE_DIR = Path(__file__).resolve().parent
 
@@ -25,9 +25,13 @@ def build_excel_bytes(stores: list[dict]) -> bytes:
 
     header_fill = PatternFill(start_color="1E3A8A", end_color="1E3A8A", fill_type="solid")
     header_font = Font(color="FFFFFF", bold=True)
+    header_align = Alignment(horizontal="center", vertical="center", wrap_text=True)
+    body_align = Alignment(vertical="center", wrap_text=True)
+
     for cell in ws[1]:
         cell.fill = header_fill
         cell.font = header_font
+        cell.alignment = header_align
 
     for s in stores:
         ws.append([
@@ -40,6 +44,10 @@ def build_excel_bytes(stores: list[dict]) -> bytes:
             s.get("address", ""),
             s.get("map_url", ""),
         ])
+
+    for row in ws.iter_rows(min_row=2, max_row=ws.max_row, min_col=1, max_col=len(headers)):
+        for cell in row:
+            cell.alignment = body_align
 
     col_widths = {
         "A": 12,
@@ -63,5 +71,8 @@ def build_excel_bytes(stores: list[dict]) -> bytes:
 def save_excel_to_project(stores: list[dict], filename: str = "美食推薦清單.xlsx") -> tuple[bytes, Path]:
     excel_bytes = build_excel_bytes(stores)
     save_path = BASE_DIR / filename
-    save_path.write_bytes(excel_bytes)
+    try:
+        save_path.write_bytes(excel_bytes)
+    except OSError:
+        pass
     return excel_bytes, save_path

@@ -5,19 +5,19 @@ from urllib.parse import quote_plus
 BASE_DIR = Path(__file__).resolve().parent
 CACHE_FILE = BASE_DIR / "restaurants_cache.json"
 
-MEAL_TIMES = ["早餐", "午餐", "晚餐"]
+MEAL_TIMES = ["早餐", "午餐", "晚餐", "宵夜"]
 
 CATEGORIES = [
     {"name": "飯類 / 便當", "times": ["午餐", "晚餐"], "short": "飯類", "icon": "🍱"},
-    {"name": "麵食類", "times": ["早餐", "午餐", "晚餐"], "short": "麵食", "icon": "🍜"},
-    {"name": "火鍋 / 湯鍋", "times": ["午餐", "晚餐"], "short": "火鍋", "icon": "🍲"},
+    {"name": "麵食類", "times": ["早餐", "午餐", "晚餐", "宵夜"], "short": "麵食", "icon": "🍜"},
+    {"name": "火鍋 / 湯鍋", "times": ["午餐", "晚餐", "宵夜"], "short": "火鍋", "icon": "🍲"},
     {"name": "西式早午餐", "times": ["早餐", "午餐"], "short": "早午餐", "icon": "🍔"},
-    {"name": "中式早餐 / 傳統點心", "times": ["早餐"], "short": "中式早點", "icon": "🥟"},
-    {"name": "速食 / 炸物", "times": ["午餐", "晚餐"], "short": "速食炸物", "icon": "🍗"},
-    {"name": "水餃 / 鍋貼 / 包子", "times": ["早餐", "午餐", "晚餐"], "short": "水餃鍋貼", "icon": "🥠"},
+    {"name": "中式早餐 / 傳統點心", "times": ["早餐", "宵夜"], "short": "中式早點", "icon": "🥟"},
+    {"name": "速食 / 炸物", "times": ["午餐", "晚餐", "宵夜"], "short": "速食炸物", "icon": "🍗"},
+    {"name": "水餃 / 鍋貼 / 包子", "times": ["早餐", "午餐", "晚餐", "宵夜"], "short": "水餃鍋貼", "icon": "🥠"},
     {"name": "健康餐 / 輕食", "times": ["午餐", "晚餐"], "short": "健康輕食", "icon": "🥗"},
     {"name": "異國料理", "times": ["午餐", "晚餐"], "short": "異國料理", "icon": "🍛"},
-    {"name": "小吃 / 滷味", "times": ["午餐", "晚餐"], "short": "小吃滷味", "icon": "🍢"},
+    {"name": "小吃 / 滷味", "times": ["午餐", "晚餐", "宵夜"], "short": "小吃滷味", "icon": "🍢"},
 ]
 
 DEFAULT_RESTAURANTS = [
@@ -175,6 +175,61 @@ DEFAULT_RESTAURANTS = [
         "address": "雲林縣虎尾鎮華南路41號",
         "source": "預設資料",
     },
+    {
+        "meal_time": "宵夜",
+        "category": "速食 / 炸物",
+        "store_name": "夜貓子鹹酥雞攤",
+        "recommended_food": "無骨鹹酥雞、四季豆、甜不辣",
+        "price_range": "$65 - $135",
+        "price_max": 135,
+        "business_hours": "20:00 - 01:30",
+        "address": "雲林縣虎尾鎮中正路198號",
+        "source": "預設資料",
+    },
+    {
+        "meal_time": "宵夜",
+        "category": "小吃 / 滷味",
+        "store_name": "深夜暖胃加熱滷味",
+        "recommended_food": "科學麵、凍豆腐、貢丸",
+        "price_range": "$60 - $120",
+        "price_max": 120,
+        "business_hours": "19:30 - 01:00",
+        "address": "雲林縣虎尾鎮光復路102號",
+        "source": "預設資料",
+    },
+    {
+        "meal_time": "宵夜",
+        "category": "麵食類",
+        "store_name": "不打烊深夜鍋燒麵",
+        "recommended_food": "沙茶鍋燒意麵、加蛋",
+        "price_range": "$80 - $125",
+        "price_max": 125,
+        "business_hours": "20:00 - 02:00",
+        "address": "雲林縣虎尾鎮林森路二段156號",
+        "source": "預設資料",
+    },
+    {
+        "meal_time": "宵夜",
+        "category": "中式早餐 / 傳統點心",
+        "store_name": "星夜豆漿燒餅坊",
+        "recommended_food": "起司蛋餅、燒餅油條、溫豆漿",
+        "price_range": "$45 - $95",
+        "price_max": 95,
+        "business_hours": "21:00 - 04:00",
+        "address": "雲林縣虎尾鎮工專路18號",
+        "source": "預設資料",
+    },
+    {
+        "meal_time": "宵夜",
+        "category": "火鍋 / 湯鍋",
+        "store_name": "半夜想喝湯小鍋鋪",
+        "recommended_food": "蒜香蛤蜊湯鍋、肉燥飯",
+        "price_range": "$150 - $220",
+        "price_max": 220,
+        "business_hours": "18:00 - 01:00",
+        "address": "雲林縣虎尾鎮博愛路118號",
+        "source": "預設資料",
+    },
 ]
 
 
@@ -183,6 +238,7 @@ def default_hours_by_meal_time(meal_time: str) -> str:
         "早餐": "06:00 - 11:00",
         "午餐": "11:00 - 14:00",
         "晚餐": "17:00 - 22:00",
+        "宵夜": "20:00 - 01:30",
     }
     return hours_map.get(meal_time, "11:00 - 20:00")
 
