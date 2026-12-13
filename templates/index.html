@@ -388,27 +388,44 @@
         return;
       }
 
-      box.innerHTML = `<div class="card"><strong>⏳ 正在查詢「${payload.location}」約 5 公里內地圖店家...</strong></div>`;
-      const res = await fetch("/api/search", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload)
-      });
-      const data = await res.json();
-      lastSearchResults = data.results || [];
+      box.innerHTML = `<div class="card"><strong>⏳ 正在查詢「${payload.location}」約 5 公里內店家...</strong></div>`;
+      try {
+        const res = await fetch("/api/search", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        const text = await res.text();
+        let data;
+        try {
+          data = JSON.parse(text);
+        } catch (parseErr) {
+          box.innerHTML = `<div class="card"><strong>⚠️ 伺服器回應格式異常（HTTP ${res.status}）：</strong><br/>${text.slice(0, 200)}</div>`;
+          return;
+        }
 
-      if (lastSearchResults.length === 0) {
-        const msg = data.message || `目前在「${payload.location}」約 5 公里內找不到符合所選條件的已標註店家，可改選「全部類型」或「不限時段」。`;
-        box.innerHTML = `<div class="card"><strong>⚠️ ${msg}</strong></div>`;
-        return;
+        if (!res.ok) {
+          box.innerHTML = `<div class="card"><strong>⚠️ 查詢失敗（HTTP ${res.status}）：${data.message || data.error || "請查看後端終端機錯誤訊息"}</strong></div>`;
+          return;
+        }
+
+        lastSearchResults = data.results || [];
+
+        if (lastSearchResults.length === 0) {
+          const msg = data.message || `目前在「${payload.location}」約 5 公里內找不到符合所選條件的店家，可改選「全部類型」或「不限時段」。`;
+          box.innerHTML = `<div class="card"><strong>⚠️ ${msg}</strong></div>`;
+          return;
+        }
+
+        const aiHtml = data.ai_recommendation
+          ? `<div class="ai-box"><strong>🤖 AI 智慧推薦：</strong><br/>${formatAiText(data.ai_recommendation)}</div>`
+          : "";
+
+        box.innerHTML = aiHtml;
+        renderFilterCards();
+      } catch (err) {
+        box.innerHTML = `<div class="card"><strong>⚠️ 連線或前端發生錯誤：${err.message || err}</strong></div>`;
       }
-
-      const aiHtml = data.ai_recommendation
-        ? `<div class="ai-box"><strong>🤖 AI 智慧推薦：</strong><br/>${formatAiText(data.ai_recommendation)}</div>`
-        : "";
-
-      box.innerHTML = aiHtml;
-      renderFilterCards();
     }
 
     async function exportExcel() {
