@@ -34,6 +34,18 @@ def build_map_url(store_name: str, address: str, lat: float | None = None, lon: 
     return f"https://www.google.com/maps/search/?api=1&query={query}"
 
 
+def _store_unique_key(item: dict) -> tuple[str, str]:
+    name = str(item.get("store_name") or "").strip()
+    lat = item.get("lat")
+    lon = item.get("lon")
+    if lat is not None and lon is not None:
+        try:
+            return (name, f"{float(lat):.4f},{float(lon):.4f}")
+        except (ValueError, TypeError):
+            pass
+    return (name, str(item.get("address") or "").strip())
+
+
 def normalize_restaurant(row: dict) -> dict:
     item = dict(row)
     region = (item.get("region") or "").strip() or "未指定地點"
@@ -61,13 +73,35 @@ def normalize_restaurant(row: dict) -> dict:
     item["business_hours"] = (item.get("business_hours") or "依地圖／現場標示").strip()
     item["source"] = (item.get("source") or "OpenStreetMap").strip()
     item["price_max"] = price_max
+    if lat is not None:
+        item["lat"] = lat
+    if lon is not None:
+        item["lon"] = lon
     item["map_url"] = build_map_url(store_name, address, lat=lat, lon=lon)
     return item
 
 
-def save_restaurants_cache(items: list[dict]) -> None:
-    cleaned = [normalize_restaurant(r) for r in items if (r.get("store_name") or "").strip()]
-    CACHE_FILE.write_text(json.dumps(cleaned, ensure_ascii=False, indent=2), encoding="utf-8")
+def save_restaurants_cache(items: list[dict], merge_existing: bool = True) -> list[dict]:
+    """預設與既有快取合併去重，絕不洗掉先前已找到的店家"""
+    merged: list[dict] = []
+    seen: set[tuple[str, str]] = set()
+
+    def add_list(rows: list[dict]) -> None:
+        for r in rows:
+            if not (r.get("store_name") or "").strip():
+                continue
+            norm = normalize_restaurant(r)
+            key = _store_unique_key(norm)
+            if key not in seen:
+                seen.add(key)
+                merged.append(norm)
+
+    if merge_existing:
+        add_list(get_all_restaurants())
+    add_list(items)
+
+    CACHE_FILE.write_text(json.dumps(merged, ensure_ascii=False, indent=2), encoding="utf-8")
+    return merged
 
 
 def get_all_restaurants() -> list[dict]:

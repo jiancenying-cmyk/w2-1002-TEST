@@ -17,8 +17,8 @@
       placeholder="輸入城市、區鄉鎮或路名（如：雲林縣虎尾鎮）"
       style="padding: 8px 14px; border: 1.5px solid #cbd5e1; border-radius: 999px; min-width: 260px; font-size: 14px;"
     />
-    <button class="scrape-btn" type="button" onclick="detectCurrentLocation(true)">📍 重新定位</button>
-    <button class="scrape-btn" type="button" onclick="triggerScrape()">🗺️ 查詢此地店家</button>
+    <button class="scrape-btn" type="button" onclick="detectCurrentLocation(true)">📍 重新精準定位</button>
+    <button class="scrape-btn" type="button" onclick="triggerScrape()">🗺️ 查詢此地店家（約5公里）</button>
     <span id="scrape-status" class="status-text">正在自動定位你的精準位置...</span>
   </div>
 
@@ -132,7 +132,6 @@
     let currentLon = null;
 
     document.getElementById("location-input").addEventListener("input", () => {
-      // 使用者手動改地點文字時，清除舊 GPS 座標改用文字地點搜尋
       currentLat = null;
       currentLon = null;
     });
@@ -154,7 +153,7 @@
             currentLat = Number(data.latitude);
             currentLon = Number(data.longitude);
           }
-          statusEl.textContent = `已依網路位置定位至：${city}（可開啟瀏覽器定位取得更精準區／路名）`;
+          statusEl.textContent = `已依網路位置定位至：${city}（可點選「重新精準定位」取得更精準位置）`;
           return true;
         }
       } catch (e) {}
@@ -209,7 +208,7 @@
               await triggerScrape();
             }
           } catch (e) {
-            statusEl.textContent = "已取得座標，可點選「查詢此地店家」搜尋附近美食";
+            statusEl.textContent = "已取得座標，可點選「查詢此地店家（約5公里）」搜尋附近美食";
           }
         },
         async () => {
@@ -263,7 +262,7 @@
         statusEl.textContent = "請先按「重新精準定位」或輸入地點";
         return;
       }
-      statusEl.textContent = `正在查詢「${location || "目前座標"}」周邊真實店家...`;
+      statusEl.textContent = `正在查詢「${location || "目前座標"}」約 5 公里內真實店家...`;
       try {
         const res = await fetch("/api/scrape", {
           method: "POST",
@@ -289,11 +288,11 @@
       const resultBox = document.getElementById("wheel-result");
 
       if (!location && (currentLat === null || currentLon === null)) {
-        resultBox.innerHTML = `<div class="card"><strong>⚠️ 尚未取得位置，請先按上方「📍 重新定位」或輸入地區名稱。</strong></div>`;
+        resultBox.innerHTML = `<div class="card"><strong>⚠️ 尚未取得位置，請先按上方「📍 重新精準定位」或輸入地區名稱。</strong></div>`;
         return;
       }
 
-      resultBox.innerHTML = `<div class="card"><strong>⏳ 正在查詢「${location || "目前位置"}」並轉動抽美食...</strong></div>`;
+      resultBox.innerHTML = `<div class="card"><strong>⏳ 正在查詢「${location || "目前位置"}」約 5 公里內店家並轉動抽美食...</strong></div>`;
 
       const slots = Array.from(document.querySelectorAll(".wheel-slot"));
       slots.forEach(s => s.classList.remove("highlight"));
@@ -327,7 +326,7 @@
 
           if (!data.store) {
             resultBox.innerHTML =
-              `<div class="card"><strong>⚠️ ${data.message || `目前在「${location}」查不到符合條件的店家，建議把時段改「不限時段」試試。`}</strong></div>`;
+              `<div class="card"><strong>⚠️ ${data.message || `目前在「${location}」約 5 公里內查不到符合條件的店家，建議把時段改「不限時段」試試。`}</strong></div>`;
             return;
           }
 
@@ -366,20 +365,15 @@
       };
     }
 
-    function renderFilterCards(showAll = false) {
+    function renderFilterCards() {
       const box = document.getElementById("filter-result");
       const total = lastSearchResults.length;
-      const visibleItems = showAll ? lastSearchResults : lastSearchResults.slice(0, 8);
 
       const countHtml = total > 0
-        ? `<div class="card"><strong>📋 共找到 ${total} 家地圖店家（目前顯示 ${visibleItems.length} 家）</strong>`
-          + (!showAll && total > 8
-              ? ` <button type="button" class="scrape-btn" style="margin-left: 8px;" onclick="renderFilterCards(true)">展開全部 ${total} 家</button>`
-              : "")
-          + `</div>`
+        ? `<div class="card"><strong>📋 共找到 ${total} 家地圖店家（已全部列出）</strong></div>`
         : "";
 
-      const cardsHtml = visibleItems.map(item => renderStoreCard(item)).join("");
+      const cardsHtml = lastSearchResults.map(item => renderStoreCard(item)).join("");
       const existingList = box.querySelector(".search-results-wrap");
       const wrapHtml = `<div class="search-results-wrap">${countHtml}${cardsHtml}</div>`;
 
@@ -398,7 +392,7 @@
         return;
       }
 
-      box.innerHTML = `<div class="card"><strong>⏳ 正在查詢「${payload.location}」地圖店家...</strong></div>`;
+      box.innerHTML = `<div class="card"><strong>⏳ 正在查詢「${payload.location}」約 5 公里內地圖店家...</strong></div>`;
       const res = await fetch("/api/search", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -408,7 +402,7 @@
       lastSearchResults = data.results || [];
 
       if (lastSearchResults.length === 0) {
-        const msg = data.message || `目前在「${payload.location}」找不到符合所選條件的已標註店家，可改選「全部類型」或「不限時段」。`;
+        const msg = data.message || `目前在「${payload.location}」約 5 公里內找不到符合所選條件的已標註店家，可改選「全部類型」或「不限時段」。`;
         box.innerHTML = `<div class="card"><strong>⚠️ ${msg}</strong></div>`;
         return;
       }
@@ -418,7 +412,7 @@
         : "";
 
       box.innerHTML = aiHtml;
-      renderFilterCards(false);
+      renderFilterCards();
     }
 
     async function exportExcel() {

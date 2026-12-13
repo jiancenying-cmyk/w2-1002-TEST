@@ -1,3 +1,4 @@
+import math
 import re
 from urllib.parse import quote_plus
 import requests
@@ -42,7 +43,17 @@ CUISINE_ZH_MAP = {
     "chicken": "炸物速食",
     "ice_cream": "冰品甜點",
     "dessert": "甜點",
+    "bakery": "烘焙點心",
+    "beverages": "飲料",
 }
+
+
+def _bbox_for_radius_km(lat: float, lon: float, radius_km: float = 5.0) -> tuple[float, float, float, float]:
+    """依中心點與公里半徑計算經緯度外接框（約 5 公里）"""
+    lat_delta = radius_km / 111.0
+    cos_lat = max(0.2, math.cos(math.radians(lat)))
+    lon_delta = radius_km / (111.0 * cos_lat)
+    return (lat - lat_delta, lon - lon_delta, lat + lat_delta, lon + lon_delta)
 
 
 def _translate_cuisine(raw: str) -> str:
@@ -58,7 +69,6 @@ def _geocode_region(region: str) -> dict | None:
     if not clean_region or clean_region in {"不限", "不限地點", "全部"}:
         return None
 
-    # 若輸入包含「巷／弄／號」，也準備一份「縣市＋鄉鎮市區」備援座標
     candidates = [clean_region]
     district_match = re.search(r"(.+?[市縣].+?[區鎮鄉市])", clean_region)
     if district_match and district_match.group(1) != clean_region:
@@ -76,22 +86,22 @@ def _geocode_region(region: str) -> dict | None:
                 "https://nominatim.openstreetmap.org/search"
                 f"?q={quote_plus(q)}&format=jsonv2&limit=1&accept-language=zh-TW"
             )
-            resp = requests.get(url, headers=HEADERS, timeout=6)
+            resp = requests.get(url, headers=HEADERS, timeout=7)
             resp.raise_for_status()
             data = resp.json()
             if isinstance(data, list) and data:
                 item = data[0]
                 lat = float(item["lat"])
                 lon = float(item["lon"])
-                delta = 0.03  # 約方圓 3 公里
+                south, west, north, east = _bbox_for_radius_km(lat, lon, radius_km=5.0)
                 return {
                     "display_name": item.get("display_name") or clean_region,
                     "lat": lat,
                     "lon": lon,
-                    "south": lat - delta,
-                    "west": lon - delta,
-                    "north": lat + delta,
-                    "east": lon + delta,
+                    "south": south,
+                    "west": west,
+                    "north": north,
+                    "east": east,
                 }
         except Exception:
             continue
@@ -100,15 +110,20 @@ def _geocode_region(region: str) -> dict | None:
 
 def _classify_osm_tags(tags: dict) -> tuple[str, str, str]:
     amenity = (tags.get("amenity") or "").lower()
+    shop = (tags.get("shop") or "").lower()
     cuisine = (tags.get("cuisine") or "").lower()
     name = (tags.get("name") or "").strip()
-    combined = f"{amenity} {cuisine} {name}".lower()
+    combined = f"{amenity} {shop} {cuisine} {name}".lower()
 
-    if amenity == "cafe" or any(k in combined for k in ("coffee", "cafe", "tea", "飲料", "手搖", "咖啡", "茶", "50嵐", "清心", "迷客夏", "麻古", "路易莎")):
+    if amenity == "cafe" or shop in {"coffee", "tea", "beverages"} or any(
+        k in combined for k in ("coffee", "cafe", "tea", "飲料", "手搖", "咖啡", "茶")
+    ):
         category = "飲料 / 手搖 / 咖啡"
-    elif amenity == "ice_cream" or any(k in combined for k in ("ice_cream", "dessert", "cake", "豆花", "冰", "甜品", "甜點")):
+    elif amenity == "ice_cream" or shop in {"ice_cream", "confectionery", "pastry", "bakery"} or any(
+        k in combined for k in ("ice_cream", "dessert", "cake", "豆花", "冰", "甜品", "甜點", "烘焙")
+    ):
         category = "甜點 / 冰品 / 豆花"
-    elif any(k in combined for k in ("hot_pot", "hotpot", "火鍋", "湯鍋", "麻辣", "三媽", "六扇門", "錢都")):
+    elif any(k in combined for k in ("hot_pot", "hotpot", "火鍋", "湯鍋", "麻辣")):
         category = "火鍋 / 湯鍋"
     elif any(k in combined for k in ("bbq", "barbecue", "grill", "kebab", "燒烤", "串燒", "烤肉")):
         category = "燒烤 / 串燒"
@@ -118,23 +133,23 @@ def _classify_osm_tags(tags: dict) -> tuple[str, str, str]:
         category = "泰式 / 越式 / 南洋料理"
     elif any(k in combined for k in ("noodle", "麵", "鍋燒", "牛肉麵", "陽春麵")):
         category = "麵食類"
-    elif any(k in combined for k in ("dumpling", "包子", "水餃", "鍋貼", "八方雲集", "四海遊龍")):
+    elif any(k in combined for k in ("dumpling", "包子", "水餃", "鍋貼")):
         category = "水餃 / 鍋貼 / 包子"
-    elif any(k in combined for k in ("breakfast", "brunch", "早餐", "早午餐", "豆漿", "蛋餅", "美而美", "弘爺", "拉亞", "麥味登")):
-        category = "中式早餐 / 傳統點心" if any(x in combined for x in ("豆漿", "蛋餅", "中式", "永和")) else "西式早午餐"
-    elif amenity == "fast_food" or any(k in combined for k in ("burger", "fried_chicken", "chicken", "pizza", "炸", "鹹酥雞", "速食", "麥當勞", "肯德基", "摩斯", "胖老爹")):
+    elif any(k in combined for k in ("breakfast", "brunch", "早餐", "早午餐", "豆漿", "蛋餅")):
+        category = "中式早餐 / 傳統點心" if any(x in combined for x in ("豆漿", "蛋餅", "中式")) else "西式早午餐"
+    elif amenity == "fast_food" or any(k in combined for k in ("burger", "fried_chicken", "chicken", "pizza", "炸", "鹹酥雞", "速食")):
         category = "速食 / 炸物"
     elif any(k in combined for k in ("salad", "healthy", "輕食", "健康", "舒肥")):
         category = "健康餐 / 輕食"
     elif any(k in combined for k in ("korean", "italian", "mexican", "indian", "韓式", "義式", "異國", "咖哩")):
         category = "異國料理"
-    elif any(k in combined for k in ("bento", "rice", "便當", "飯", "池上", "悟饕", "爌肉", "雞腿飯")):
+    elif any(k in combined for k in ("bento", "rice", "便當", "飯", "爌肉", "雞腿飯")):
         category = "飯類 / 便當"
     else:
         category = "小吃 / 滷味"
 
     opening = (tags.get("opening_hours") or "").strip()
-    if any(k in combined for k in ("宵夜", "消夜", "深夜", "鹹酥雞", "串燒", "滷味", "永和豆漿")) or any(
+    if any(k in combined for k in ("宵夜", "消夜", "深夜", "鹹酥雞", "串燒", "滷味")) or any(
         h in opening for h in ("00:", "01:", "02:", "23:", "22:")
     ):
         meal_time = "宵夜"
@@ -167,16 +182,18 @@ def _format_osm_address(tags: dict, fallback_region: str, lat: float | None, lon
 
 def _query_overpass(south: float, west: float, north: float, east: float) -> list[dict]:
     ql = f"""
-    [out:json][timeout:12];
+    [out:json][timeout:20];
     (
-      node["amenity"~"restaurant|fast_food|cafe|ice_cream|bar"]["name"]({south},{west},{north},{east});
-      way["amenity"~"restaurant|fast_food|cafe|ice_cream|bar"]["name"]({south},{west},{north},{east});
+      node["amenity"~"restaurant|fast_food|cafe|ice_cream|bar|food_court"]["name"]({south},{west},{north},{east});
+      way["amenity"~"restaurant|fast_food|cafe|ice_cream|bar|food_court"]["name"]({south},{west},{north},{east});
+      node["shop"~"bakery|pastry|confectionery|coffee|tea|beverages|ice_cream"]["name"]({south},{west},{north},{east});
+      way["shop"~"bakery|pastry|confectionery|coffee|tea|beverages|ice_cream"]["name"]({south},{west},{north},{east});
     );
-    out center 150;
+    out center 500;
     """
     for endpoint in OVERPASS_ENDPOINTS:
         try:
-            resp = requests.post(endpoint, data={"data": ql}, headers=HEADERS, timeout=14)
+            resp = requests.post(endpoint, data={"data": ql}, headers=HEADERS, timeout=24)
             resp.raise_for_status()
             payload = resp.json()
             elements = payload.get("elements")
@@ -191,9 +208,7 @@ def run_scraper(region: str = "不限", lat: float | None = None, lon: float | N
     clean_region = (region or "").strip() or "目前位置"
 
     if lat is not None and lon is not None:
-        delta = 0.03  # 約方圓 3 公里
-        south, north = float(lat) - delta, float(lat) + delta
-        west, east = float(lon) - delta, float(lon) + delta
+        south, west, north, east = _bbox_for_radius_km(float(lat), float(lon), radius_km=5.0)
     else:
         if clean_region in {"不限", "不限地點", "全部", "目前位置"}:
             return {
@@ -216,17 +231,14 @@ def run_scraper(region: str = "不限", lat: float | None = None, lon: float | N
 
     elements = _query_overpass(south, west, north, east)
     items: list[dict] = []
-    seen: set[str] = set()
+    seen: set[tuple[str, str]] = set()
 
     for el in elements:
         tags = el.get("tags") or {}
         store_name = (tags.get("name:zh") or tags.get("name") or "").strip()
-        if not store_name or store_name in seen:
-            continue
-        if re.fullmatch(r"[\d\s\-_/]+", store_name):
+        if not store_name:
             continue
 
-        seen.add(store_name)
         center = el.get("center") or {}
         s_lat = el.get("lat") if el.get("lat") is not None else center.get("lat")
         s_lon = el.get("lon") if el.get("lon") is not None else center.get("lon")
@@ -235,30 +247,34 @@ def run_scraper(region: str = "不限", lat: float | None = None, lon: float | N
         address = _format_osm_address(tags, clean_region, s_lat, s_lon)
         hours = (tags.get("opening_hours") or "").strip() or "依地圖／現場標示"
 
-        items.append(
-            normalize_restaurant(
-                {
-                    "region": clean_region,
-                    "meal_time": meal_time,
-                    "category": category,
-                    "store_name": store_name,
-                    "recommended_food": food_hint,
-                    "price_range": "依店家標示",
-                    "price_max": 0,
-                    "business_hours": hours,
-                    "address": address,
-                    "lat": s_lat,
-                    "lon": s_lon,
-                    "source": "OpenStreetMap",
-                }
-            )
+        norm_item = normalize_restaurant(
+            {
+                "region": clean_region,
+                "meal_time": meal_time,
+                "category": category,
+                "store_name": store_name,
+                "recommended_food": food_hint,
+                "price_range": "依店家標示",
+                "price_max": 0,
+                "business_hours": hours,
+                "address": address,
+                "lat": s_lat,
+                "lon": s_lon,
+                "source": "OpenStreetMap",
+            }
         )
+        coord_key = f"{float(s_lat):.4f},{float(s_lon):.4f}" if s_lat is not None and s_lon is not None else address
+        uniq = (store_name, coord_key)
+        if uniq not in seen:
+            seen.add(uniq)
+            items.append(norm_item)
 
-    save_restaurants_cache(items)
+    merged_all = save_restaurants_cache(items, merge_existing=True)
     return {
         "region": clean_region,
         "total": len(items),
+        "cached_total": len(merged_all),
         "live_scraped": len(items),
-        "error": "" if items else f"「{clean_region}」周邊地圖目前尚無已標註店名的餐飲資料。",
+        "error": "" if items else f"「{clean_region}」方圓約 5 公里地圖目前尚無已標註店名的餐飲資料。",
         "items": items,
     }
