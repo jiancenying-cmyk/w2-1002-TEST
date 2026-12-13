@@ -1,4 +1,5 @@
 from io import BytesIO
+import math
 import random
 from flask import Flask, jsonify, render_template, request, send_file
 from ai_recommender import generate_ai_recommendation
@@ -26,13 +27,65 @@ def _get_category_pool(meal_time: str) -> list[dict]:
     return list(CATEGORIES)
 
 
-def _match_location(item: dict, location: str) -> bool:
+def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    r = 6371.0
+    p1 = math.radians(lat1)
+    p2 = math.radians(lat2)
+    dp = math.radians(lat2 - lat1)
+    dl = math.radians(lon2 - lon1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * r * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+
+
+def _match_location(
+    item: dict,
+    location: str,
+    lat: float | None = None,
+    lon: float | None = None,
+    radius_km: float = 5.0,
+) -> bool:
     loc = (location or "").strip()
     if not loc or loc in {"不限", "不限地點", "全部", "目前位置"}:
-        return True
-    region_val = str(item.get("region", ""))
-    addr_val = str(item.get("address", ""))
-    return (loc in region_val) or (region_val in loc) or (loc in addr_val)
+        if lat is None or lon is None:
+            return True
+
+    if lat is not None and lon is not None:
+        try:
+            s_lat = item.get("lat")
+            s_lon = item.get("lon")
+            if s_lat is not None and s_lon is not None and str(s_lat).strip() != "" and str(s_lon).strip() != "":
+                if _haversine_km(float(lat), float(lon), float(s_lat), float(s_lon)) <= radius_km:
+                    return True
+        except (ValueError, TypeError):
+            pass
+
+    if not loc or loc in {"不限", "不限地點", "全部", "目前位置"}:
+        return False
+
+    region_val = str(item.get("region", "")).strip()
+    addr_val = str(item.get("address", "")).strip()
+
+    # 若 loc 包含縣市鄉鎮區，也比對鄉鎮市區層級
+    short_loc = loc
+    for suffix in ("路", "街", "巷", "弄", "號", "段"):
+        if suffix in short_loc:
+            idx = short_loc.find(suffix)
+            # 保留到鄉鎮市區為止
+            for town_suffix in ("區", "鎮", "鄉", "市"):
+                t_idx = short_loc.find(town_suffix)
+                if t_idx != -1:
+                    short_loc = short_loc[: t_idx + 1]
+                    break
+            break
+
+    candidates = [c for c in (loc, short_loc) if c]
+    for target in candidates:
+        if (
+            (region_val and (target in region_val or region_val in target))
+            or (addr_val and target in addr_val)
+        ):
+            return True
+    return False
 
 
 def _parse_coords(payload: dict) -> tuple[float | None, float | None]:
@@ -55,24 +108,23 @@ def _get_location_pool(
     loc = (location or "").strip()
     all_items = get_all_restaurants()
 
-    if lat is not None and lon is not None and auto_fetch:
+    if (not loc or loc in {"不限", "不限地點", "全部", "目前位置"}) and (lat is None or lon is None):
+        return all_items, ""
+
+    # 1. 先從本地快取找符合地點或 5 公里範圍的真實店家
+    cached_matched = [
+        r for r in all_items if _match_location(r, loc, lat=lat, lon=lon, radius_km=5.0)
+    ]
+    if cached_matched:
+        return cached_matched, ""
+
+    # 2. 快取沒有才呼叫抓取器即時查詢並累積進快取
+    if auto_fetch:
         summary = run_scraper(region=loc or "目前位置", lat=lat, lon=lon)
         fetched = summary.get("items") or []
         if fetched:
             return fetched, ""
         return [], summary.get("error", "")
-
-    if not loc or loc in {"不限", "不限地點", "全部", "目前位置"}:
-        return all_items, ""
-
-    matched_loc = [r for r in all_items if _match_location(r, loc)]
-    if matched_loc:
-        return matched_loc, ""
-
-    if auto_fetch:
-        summary = run_scraper(region=loc, lat=lat, lon=lon)
-        fetched = summary.get("items") or []
-        return fetched, summary.get("error", "")
 
     return [], f"尚未取得「{loc}」的店家資料，請先點選「查詢此地店家」。"
 
@@ -161,7 +213,7 @@ def api_spin():
                 "location": location,
                 "match_mode": "empty",
                 "store": None,
-                "message": err_msg or f"目前在「{location}」地圖上查不到餐飲店家。",
+                "message": err_msg or f"目前在「{location}」約 5 公里內查不到餐飲店家。",
                 "ai_recommendation": "",
             })
         picked_store = random.choice(fallback_items)
