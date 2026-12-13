@@ -37,27 +37,15 @@ def _geocode_region(region: str) -> dict | None:
                 item = data[0]
                 lat = float(item["lat"])
                 lon = float(item["lon"])
-                bbox = item.get("boundingbox")
-                if bbox and len(bbox) == 4:
-                    south, north, west, east = map(float, bbox)
-                    # 若範圍過大（例如整座城市），縮小半徑約 2.5km 以免逾時
-                    if abs(north - south) > 0.08 or abs(east - west) > 0.08:
-                        delta = 0.025
-                        south, north = lat - delta, lat + delta
-                        west, east = lon - delta, lon + delta
-                else:
-                    delta = 0.025
-                    south, north = lat - delta, lat + delta
-                    west, east = lon - delta, lon + delta
-
+                delta = 0.018
                 return {
                     "display_name": item.get("display_name") or clean_region,
                     "lat": lat,
                     "lon": lon,
-                    "south": south,
-                    "west": west,
-                    "north": north,
-                    "east": east,
+                    "south": lat - delta,
+                    "west": lon - delta,
+                    "north": lat + delta,
+                    "east": lon + delta,
                 }
         except Exception:
             continue
@@ -126,7 +114,7 @@ def _format_osm_address(tags: dict, fallback_region: str, lat: float | None, lon
     if joined:
         return joined
     if lat is not None and lon is not None:
-        return f"{fallback_region}（座標 {lat:.5f}, {lon:.5f}）"
+        return f"{fallback_region}（{lat:.5f}, {lon:.5f}）"
     return fallback_region
 
 
@@ -137,7 +125,7 @@ def _query_overpass(south: float, west: float, north: float, east: float) -> lis
       node["amenity"~"restaurant|fast_food|cafe|ice_cream|bar"]["name"]({south},{west},{north},{east});
       way["amenity"~"restaurant|fast_food|cafe|ice_cream|bar"]["name"]({south},{west},{north},{east});
     );
-    out center 120;
+    out center 150;
     """
     for endpoint in OVERPASS_ENDPOINTS:
         try:
@@ -152,28 +140,34 @@ def _query_overpass(south: float, west: float, north: float, east: float) -> lis
     return []
 
 
-def run_scraper(region: str = "不限") -> dict:
-    clean_region = (region or "").strip() or "不限"
-    if clean_region in {"不限", "不限地點", "全部"}:
-        return {
-            "region": clean_region,
-            "total": 0,
-            "live_scraped": 0,
-            "error": "請先輸入或定位具體地點（例如：虎尾鎮、基隆市安樂區、西門町）再查詢地圖店家。",
-            "items": [],
-        }
+def run_scraper(region: str = "不限", lat: float | None = None, lon: float | None = None) -> dict:
+    clean_region = (region or "").strip() or "目前位置"
 
-    geo = _geocode_region(clean_region)
-    if not geo:
-        return {
-            "region": clean_region,
-            "total": 0,
-            "live_scraped": 0,
-            "error": f"找不到「{clean_region}」的地理座標，請嘗試更明確的鄉鎮市區或商圈名稱。",
-            "items": [],
-        }
+    if lat is not None and lon is not None:
+        delta = 0.015  # 約方圓 1.5 公里精準範圍
+        south, north = float(lat) - delta, float(lat) + delta
+        west, east = float(lon) - delta, float(lon) + delta
+    else:
+        if clean_region in {"不限", "不限地點", "全部", "目前位置"}:
+            return {
+                "region": clean_region,
+                "total": 0,
+                "live_scraped": 0,
+                "error": "請先定位或輸入具體地點（例如：雲林縣虎尾鎮）再查詢地圖店家。",
+                "items": [],
+            }
+        geo = _geocode_region(clean_region)
+        if not geo:
+            return {
+                "region": clean_region,
+                "total": 0,
+                "live_scraped": 0,
+                "error": f"找不到「{clean_region}」的地理座標，請嘗試更明確的鄉鎮市區或路名。",
+                "items": [],
+            }
+        south, west, north, east = geo["south"], geo["west"], geo["north"], geo["east"]
 
-    elements = _query_overpass(geo["south"], geo["west"], geo["north"], geo["east"])
+    elements = _query_overpass(south, west, north, east)
     items: list[dict] = []
     seen: set[str] = set()
 
@@ -187,11 +181,11 @@ def run_scraper(region: str = "不限") -> dict:
 
         seen.add(store_name)
         center = el.get("center") or {}
-        lat = el.get("lat") if el.get("lat") is not None else center.get("lat")
-        lon = el.get("lon") if el.get("lon") is not None else center.get("lon")
+        s_lat = el.get("lat") if el.get("lat") is not None else center.get("lat")
+        s_lon = el.get("lon") if el.get("lon") is not None else center.get("lon")
 
         meal_time, category, food_hint = _classify_osm_tags(tags)
-        address = _format_osm_address(tags, clean_region, lat, lon)
+        address = _format_osm_address(tags, clean_region, s_lat, s_lon)
         hours = (tags.get("opening_hours") or "").strip() or "依地圖／現場標示"
 
         items.append(
@@ -206,8 +200,8 @@ def run_scraper(region: str = "不限") -> dict:
                     "price_max": 0,
                     "business_hours": hours,
                     "address": address,
-                    "lat": lat,
-                    "lon": lon,
+                    "lat": s_lat,
+                    "lon": s_lon,
                     "source": "OpenStreetMap",
                 }
             )

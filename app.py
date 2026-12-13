@@ -35,7 +35,23 @@ def _match_location(item: dict, location: str) -> bool:
     return (loc in region_val) or (region_val in loc) or (loc in addr_val)
 
 
-def _get_location_pool(location: str, auto_fetch: bool = True) -> tuple[list[dict], str]:
+def _parse_coords(payload: dict) -> tuple[float | None, float | None]:
+    try:
+        lat = payload.get("lat")
+        lon = payload.get("lon")
+        if lat is not None and lon is not None and str(lat).strip() != "" and str(lon).strip() != "":
+            return float(lat), float(lon)
+    except (ValueError, TypeError):
+        pass
+    return None, None
+
+
+def _get_location_pool(
+    location: str,
+    lat: float | None = None,
+    lon: float | None = None,
+    auto_fetch: bool = True,
+) -> tuple[list[dict], str]:
     loc = (location or "").strip()
     all_items = get_all_restaurants()
     if not loc or loc in {"不限", "不限地點", "全部"}:
@@ -46,7 +62,7 @@ def _get_location_pool(location: str, auto_fetch: bool = True) -> tuple[list[dic
         return matched_loc, ""
 
     if auto_fetch:
-        summary = run_scraper(region=loc)
+        summary = run_scraper(region=loc, lat=lat, lon=lon)
         fetched = summary.get("items") or []
         return fetched, summary.get("error", "")
 
@@ -58,8 +74,10 @@ def filter_restaurants(
     category: str = "",
     budget_max: str = "",
     location: str = "",
+    lat: float | None = None,
+    lon: float | None = None,
 ) -> tuple[list[dict], str, str]:
-    base_items, fetch_msg = _get_location_pool(location, auto_fetch=True)
+    base_items, fetch_msg = _get_location_pool(location, lat=lat, lon=lon, auto_fetch=True)
     if not base_items:
         return [], "empty", fetch_msg
 
@@ -71,7 +89,6 @@ def filter_restaurants(
     if budget_max and budget_max != "不限":
         try:
             limit = int(budget_max)
-            # 僅在店家有明確價格上限時篩選；若為依店家標示（0）則保留供參考
             res = [r for r in res if int(r.get("price_max", 0)) in (0,) or int(r.get("price_max", 0)) <= limit]
         except (ValueError, TypeError):
             pass
@@ -96,6 +113,7 @@ def api_spin():
     meal_time = str(payload.get("meal_time", "不限")).strip() or "不限"
     budget_max = str(payload.get("budget_max", "不限")).strip() or "不限"
     location = str(payload.get("location", "不限")).strip() or "不限"
+    lat, lon = _parse_coords(payload)
 
     pool = _get_category_pool(meal_time)
     if not pool:
@@ -109,6 +127,8 @@ def api_spin():
             category=cat_name,
             budget_max=budget_max,
             location=location,
+            lat=lat,
+            lon=lon,
         )
         if matched and mode == "exact":
             valid_pairs.append((cat, matched))
@@ -119,6 +139,8 @@ def api_spin():
             category="不限",
             budget_max=budget_max,
             location=location,
+            lat=lat,
+            lon=lon,
         )
         if not all_matched:
             return jsonify({
@@ -127,7 +149,7 @@ def api_spin():
                 "location": location,
                 "match_mode": "empty",
                 "store": None,
-                "message": err_msg or f"目前在「{location}」查不到符合條件的店家。",
+                "message": err_msg or f"目前在「{location}」查不到符合條件的真實店家。",
                 "ai_recommendation": "",
             })
         chosen_category = {"name": all_matched[0].get("category", "小吃 / 滷味")}
@@ -159,12 +181,15 @@ def api_search():
     category = str(payload.get("category", "不限")).strip() or "不限"
     budget_max = str(payload.get("budget_max", "不限")).strip() or "不限"
     location = str(payload.get("location", "不限")).strip() or "不限"
+    lat, lon = _parse_coords(payload)
 
     matched, match_mode, err_msg = filter_restaurants(
         meal_time=meal_time,
         category=category,
         budget_max=budget_max,
         location=location,
+        lat=lat,
+        lon=lon,
     )
     ai_note = generate_ai_recommendation(
         stores=matched,
@@ -185,7 +210,8 @@ def api_search():
 def api_scrape():
     payload = request.get_json(silent=True) or {}
     region = (payload.get("region") or payload.get("location") or "不限").strip() or "不限"
-    summary = run_scraper(region=region)
+    lat, lon = _parse_coords(payload)
+    summary = run_scraper(region=region, lat=lat, lon=lon)
     msg = summary.get("error") or (
         f"已完成「{summary['region']}」地圖查詢，共取得 {summary['total']} 筆真實店家資料。"
     )
@@ -203,12 +229,15 @@ def api_export():
     category = str(payload.get("category", "不限")).strip() or "不限"
     budget_max = str(payload.get("budget_max", "不限")).strip() or "不限"
     location = str(payload.get("location", "不限")).strip() or "不限"
+    lat, lon = _parse_coords(payload)
 
     matched, _, _ = filter_restaurants(
         meal_time=meal_time,
         category=category,
         budget_max=budget_max,
         location=location,
+        lat=lat,
+        lon=lon,
     )
     excel_bytes, saved_path = save_excel_to_project(matched, "美食推薦清單.xlsx")
 
