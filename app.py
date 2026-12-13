@@ -52,7 +52,6 @@ def _get_location_pool(location: str) -> list[dict]:
     matched_loc = [r for r in all_items if _match_location(r, loc)]
     if matched_loc:
         return matched_loc
-    # 走到新地點時，直接產生該地點的在地美食清單，不再只顯示虎尾
     return build_region_starter_restaurants(loc)
 
 
@@ -61,6 +60,7 @@ def filter_restaurants(
     category: str = "",
     budget_max: str = "",
     location: str = "",
+    min_results: int = 6,
 ) -> tuple[list[dict], str]:
     base_items = _get_location_pool(location)
 
@@ -80,7 +80,30 @@ def filter_restaurants(
 
     exact = apply_conds(base_items, meal_time, category, budget_max)
     if exact:
-        return exact, "exact"
+        merged: list[dict] = []
+        seen_keys: set[tuple[str, str]] = set()
+
+        def add_unique(rows: list[dict]) -> None:
+            for r in rows:
+                key = (str(r.get("store_name", "")), str(r.get("address", "")))
+                if key not in seen_keys:
+                    seen_keys.add(key)
+                    merged.append(r)
+
+        add_unique(exact)
+        if len(merged) < min_results:
+            add_unique(apply_conds(base_items, meal_time, category, "不限"))
+        if len(merged) < min_results:
+            add_unique(apply_conds(base_items, meal_time, "不限", budget_max))
+        if len(merged) < min_results:
+            add_unique(apply_conds(base_items, meal_time, "不限", "不限"))
+        if len(merged) < min_results:
+            add_unique(apply_conds(base_items, "不限", "不限", budget_max))
+        if len(merged) < min_results:
+            add_unique(base_items)
+
+        mode = "exact" if len(exact) >= min_results else "enriched"
+        return merged, mode
 
     relaxed_budget = apply_conds(base_items, meal_time, category, "不限")
     if relaxed_budget:
@@ -131,7 +154,7 @@ def api_spin():
             budget_max=budget_max,
             location=location,
         )
-        if matched and mode in ("exact", "relaxed_category"):
+        if matched and mode in ("exact", "enriched", "relaxed_category"):
             valid_pairs.append((cat, matched))
 
     if valid_pairs:

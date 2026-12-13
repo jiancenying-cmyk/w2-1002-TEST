@@ -14,8 +14,8 @@
       id="location-input"
       type="text"
       value="不限"
-      placeholder="輸入城市、區鄉鎮或商圈（如：基隆、台北西門町、虎尾）"
-      style="padding: 8px 14px; border: 1.5px solid #cbd5e1; border-radius: 999px; min-width: 220px; font-size: 14px;"
+      placeholder="輸入城市、區鄉鎮或商圈（如：基隆市安樂區、虎尾鎮）"
+      style="padding: 8px 14px; border: 1.5px solid #cbd5e1; border-radius: 999px; min-width: 240px; font-size: 14px;"
     />
     <button class="scrape-btn" type="button" onclick="detectCurrentLocation()">📍 定位目前位置</button>
     <button class="scrape-btn" type="button" onclick="triggerScrape()">🕷️ 搜尋／更新此地美食</button>
@@ -44,9 +44,13 @@
       <span class="section-title">💰 轉盤預算上限：</span>
       <div class="pill-group">
         <label class="pill-option"><input type="radio" name="wheel-budget" value="不限" checked /><span>♾️ 不限</span></label>
+        <label class="pill-option"><input type="radio" name="wheel-budget" value="80" /><span>🪙 80 元以下</span></label>
         <label class="pill-option"><input type="radio" name="wheel-budget" value="100" /><span>🪙 100 元以下</span></label>
+        <label class="pill-option"><input type="radio" name="wheel-budget" value="120" /><span>💵 120 元以下</span></label>
         <label class="pill-option"><input type="radio" name="wheel-budget" value="150" /><span>💵 150 元以下</span></label>
+        <label class="pill-option"><input type="radio" name="wheel-budget" value="200" /><span>💳 200 元以下</span></label>
         <label class="pill-option"><input type="radio" name="wheel-budget" value="250" /><span>💳 250 元以下</span></label>
+        <label class="pill-option"><input type="radio" name="wheel-budget" value="350" /><span>💎 350 元以下</span></label>
       </div>
     </div>
 
@@ -81,9 +85,13 @@
       <span class="section-title">💰 預算上限：</span>
       <div class="pill-group">
         <label class="pill-option"><input type="radio" name="filter-budget" value="不限" checked /><span>♾️ 不限</span></label>
+        <label class="pill-option"><input type="radio" name="filter-budget" value="80" /><span>🪙 80 元以下</span></label>
         <label class="pill-option"><input type="radio" name="filter-budget" value="100" /><span>🪙 100 元以下</span></label>
+        <label class="pill-option"><input type="radio" name="filter-budget" value="120" /><span>💵 120 元以下</span></label>
         <label class="pill-option"><input type="radio" name="filter-budget" value="150" /><span>💵 150 元以下</span></label>
+        <label class="pill-option"><input type="radio" name="filter-budget" value="200" /><span>💳 200 元以下</span></label>
         <label class="pill-option"><input type="radio" name="filter-budget" value="250" /><span>💳 250 元以下</span></label>
+        <label class="pill-option"><input type="radio" name="filter-budget" value="350" /><span>💎 350 元以下</span></label>
       </div>
     </div>
 
@@ -119,6 +127,8 @@
   </section>
 
   <script>
+    let lastSearchResults = [];
+
     function getCurrentLocation() {
       const val = (document.getElementById("location-input").value || "").trim();
       return val || "不限";
@@ -128,27 +138,39 @@
       const statusEl = document.getElementById("scrape-status");
       const inputEl = document.getElementById("location-input");
       if (!navigator.geolocation) {
-        statusEl.textContent = "此瀏覽器不支援定位，請手動輸入地點";
+        statusEl.textContent = "此瀏覽器不支援定位，請手動輸入區或商圈";
         return;
       }
-      statusEl.textContent = "正在取得目前位置...";
+      statusEl.textContent = "正在取得目前所在區位置...";
       navigator.geolocation.getCurrentPosition(
         async (pos) => {
           try {
             const { latitude, longitude } = pos.coords;
-            const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${latitude}&lon=${longitude}&accept-language=zh-TW`;
+            const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${latitude}&lon=${longitude}&zoom=16&addressdetails=1&accept-language=zh-TW`;
             const resp = await fetch(url);
             const geo = await resp.json();
             const addr = geo.address || {};
-            const place = addr.city || addr.town || addr.district || addr.county || "目前位置";
+
+            const countyOrCity = addr.city || addr.county || "";
+            const area = addr.district || addr.town || addr.suburb || addr.quarter || addr.village || "";
+
+            let place = "目前位置";
+            if (countyOrCity && area) {
+              place = `${countyOrCity}${area}`;
+            } else if (area) {
+              place = area;
+            } else if (countyOrCity) {
+              place = countyOrCity;
+            }
+
             inputEl.value = place;
             statusEl.textContent = `已定位至：${place}`;
           } catch (e) {
-            statusEl.textContent = "定位完成，可手動輸入想查的地區";
+            statusEl.textContent = "定位完成，可手動輸入想查的區或商圈";
           }
         },
         () => {
-          statusEl.textContent = "未取得定位權限，請直接輸入所在地區";
+          statusEl.textContent = "未取得定位權限，請直接輸入所在區或商圈";
         }
       );
     }
@@ -248,6 +270,30 @@
       };
     }
 
+    function renderFilterCards(showAll = false) {
+      const box = document.getElementById("filter-result");
+      const total = lastSearchResults.length;
+      const visibleItems = showAll ? lastSearchResults : lastSearchResults.slice(0, 8);
+
+      const countHtml = total > 0
+        ? `<div class="card"><strong>📋 共找到 ${total} 家推薦店家（目前顯示 ${visibleItems.length} 家）</strong>`
+          + (!showAll && total > 8
+              ? ` <button type="button" class="scrape-btn" style="margin-left: 8px;" onclick="renderFilterCards(true)">展開全部 ${total} 家</button>`
+              : "")
+          + `</div>`
+        : "";
+
+      const cardsHtml = visibleItems.map(item => renderStoreCard(item)).join("");
+      const existingList = box.querySelector(".search-results-wrap");
+      const wrapHtml = `<div class="search-results-wrap">${countHtml}${cardsHtml}</div>`;
+
+      if (existingList) {
+        existingList.outerHTML = wrapHtml;
+      } else {
+        box.insertAdjacentHTML("beforeend", wrapHtml);
+      }
+    }
+
     async function searchStores() {
       const payload = getFilterPayload();
       const res = await fetch("/api/search", {
@@ -257,9 +303,11 @@
       });
       const data = await res.json();
       const box = document.getElementById("filter-result");
+      lastSearchResults = data.results || [];
 
       const modeMessages = {
         exact: "",
+        enriched: "✨ 已為你列出最符合條件的店家，並補充同地點／同類型延伸選擇：",
         relaxed_budget: "💡 目前所選預算內暫無該類型店家，已自動放寬預算為你列出同類店家：",
         relaxed_category: "💡 目前所選時段與預算下暫無該類型店家，已改為推薦同條件其他類型：",
         relaxed_time_and_cat: "💡 條件較嚴格，已為你列出該時段可選店家：",
@@ -275,8 +323,8 @@
         ? `<div class="ai-box"><strong>🤖 AI 智慧推薦：</strong><br/>${formatAiText(data.ai_recommendation)}</div>`
         : "";
 
-      const cardsHtml = (data.results || []).map(item => renderStoreCard(item)).join("");
-      box.innerHTML = noticeHtml + aiHtml + cardsHtml;
+      box.innerHTML = noticeHtml + aiHtml;
+      renderFilterCards(false);
     }
 
     async function exportExcel() {
